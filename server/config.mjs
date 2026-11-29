@@ -5,6 +5,8 @@ import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { resolveCommand } from "./platform.mjs"
+
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
 function loadEnvFile(path) {
@@ -91,7 +93,8 @@ function openaiModels(env, config) {
   }
   if (!Object.keys(found).length) return {}
   try {
-    const probe = spawnSync(config.codex, ["--version"], { timeout: 10000, stdio: "ignore" })
+    const [program, ...lead] = resolveCommand(config.codex)
+    const probe = spawnSync(program, [...lead, "--version"], { timeout: 10000, stdio: "ignore", windowsHide: true })
     if (probe.error || probe.status !== 0) return {}
   } catch { return {} }
   return found

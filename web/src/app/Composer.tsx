@@ -4,8 +4,7 @@ import { Archive, ArchiveRestore, ArrowUp, Keyboard, ShieldPlus } from "lucide-r
 
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
-import { cn } from "@/lib/utils"
-import { fmtTok, type State, type Thread } from "@/shared/desk"
+import { type State, type Thread } from "@/shared/desk"
 import { archive, saveModel } from "@/shared/actions"
 import { lastModelRun, modelName, modelOptions } from "./lib"
 import { PermissionPanel } from "./Permission"
@@ -13,7 +12,7 @@ import Select10 from "./ui/select-10"
 import Textarea14 from "./ui/textarea-14"
 import Tooltip8 from "./ui/tooltip-8"
 
-export function Composer({ t, state, text, setText, model, setModel, flash, now, boxRef, onSend, sending, onArchived }: {
+export function Composer({ t, state, text, setText, model, setModel, flash, boxRef, onSend, sending, onArchived }: {
   t: Thread | null
   state: State
   text: string
@@ -21,7 +20,6 @@ export function Composer({ t, state, text, setText, model, setModel, flash, now,
   model: string
   setModel: (v: string) => void
   flash: string | null
-  now: number
   boxRef: RefObject<HTMLTextAreaElement | null>
   onSend: () => void
   sending: boolean
@@ -45,7 +43,6 @@ export function Composer({ t, state, text, setText, model, setModel, flash, now,
       onSubmit={(e) => { e.preventDefault(); send() }}
       className="shrink-0 border-t bg-background/95 px-3 pt-3 pb-3 backdrop-blur supports-backdrop-filter:bg-background/80 sm:px-5"
     >
-      <ColdNotice t={t} now={now} />
       <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <label htmlFor="desk-text" className="text-muted-foreground">{t ? "Follow up in this conversation" : "New conversation"}</label>
         {modelNote && <span className="text-amber-700 dark:text-amber-400">{modelNote}</span>}
@@ -96,19 +93,5 @@ export function Composer({ t, state, text, setText, model, setModel, flash, now,
         </div>
       </div>
     </form>
-  )
-}
-
-// Before a follow-up to a long-idle conversation: the prompt cache has expired, so its whole context is read again.
-function ColdNotice({ t, now }: { t: Thread | null; now: number }) {
-  if (!t || t.active) return null
-  const u = t.usage
-  const last = [...t.items].reverse().find((r) => r.finishedAt)
-  const idleMin = last?.finishedAt ? (now - Date.parse(last.finishedAt)) / 60000 : 0
-  if (!(idleMin > 60 && u.ctx > 20000)) return null
-  return (
-    <p className={cn("mb-2 rounded-lg border-l-[3px] border-amber-500 bg-amber-500/8 px-2.5 py-1.5 text-xs")}>
-      Cold resume: idle {idleMin >= 120 ? `${Math.round(idleMin / 60)} h` : `${Math.round(idleMin)} min`}, so the cache has expired and your next message reads about {fmtTok(u.ctx)} tokens of context again.
-    </p>
   )
 }

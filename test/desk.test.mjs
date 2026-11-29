@@ -239,6 +239,7 @@ describe("permission confirmation", () => {
     const dir = mkdtempSync(join(tmpdir(), "desk-perm-"))
     const config = { permissionConfirm: "dialog", claudeHome: join(dir, "home"), workdir: dir, data: join(dir, "data") }
     assert.equal(confirmKind(config, "darwin"), "dialog")
+    assert.equal(confirmKind(config, "win32"), "dialog")
     assert.equal(confirmKind(config, "linux", () => false), "unavailable")
     assert.equal(confirmKind(config, "linux", () => true), "dialog")
     assert.equal(confirmKind({ ...config, permissionConfirm: "none" }, "linux", () => false), "none")

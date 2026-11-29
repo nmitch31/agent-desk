@@ -160,7 +160,7 @@ export default function App() {
   }
   const composer = (
     <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={setModelPick}
-      flash={flash} now={now} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} />
+      flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} />
   )
   const startNew = () => { select(null); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
 

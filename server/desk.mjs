@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs"
 
 import { deskSettingsFile } from "./permissions.mjs"
+import { killTree, resolveCommand } from "./platform.mjs"
 import { codexContext, linksFrom, modelLabel, needsFromReply, readProgress, short } from "./progress.mjs"
 
 const LIST_CUT = 600 // characters of each reply sent with the list; the page fetches the rest per message
@@ -23,9 +24,7 @@ function alive(pid) {
   try { process.kill(pid, 0); return true } catch { return false }
 }
 
-function killGroup(pid, signal) {
-  try { process.kill(-pid, signal) } catch { try { process.kill(pid, signal) } catch { /* already gone */ } }
-}
+const killGroup = killTree
 
 // The child's environment: without CLAUDECODE, so a desk started from inside a Claude Code session can still run it.
 function childEnv(extra) {
@@ -200,8 +199,9 @@ export class Desk {
     const binary = this.providerOf(r) === "openai" ? this.config.codex : this.config.claude
     let child
     try {
-      child = spawn(binary, this.args(r), {
-        cwd: this.config.workdir, detached: true, stdio: ["pipe", out, err],
+      const [program, ...lead] = resolveCommand(binary)
+      child = spawn(program, [...lead, ...this.args(r)], {
+        cwd: this.config.workdir, detached: true, windowsHide: true, stdio: ["pipe", out, err],
         env: childEnv({ DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread }),
       })
     } catch (e) {
@@ -276,7 +276,8 @@ export class Desk {
       "--output-format", "text", "--system-prompt", TITLE_PROMPT]
     let out = ""
     try {
-      const child = spawn(this.config.claude, args, { cwd: this.config.workdir, stdio: ["pipe", "pipe", "ignore"], env: childEnv({}) })
+      const [program, ...lead] = resolveCommand(this.config.claude)
+      const child = spawn(program, [...lead, ...args], { cwd: this.config.workdir, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: childEnv({}) })
       const timer = setTimeout(() => child.kill("SIGKILL"), 60000)
       child.stdout.on("data", (b) => { out += b })
       child.on("error", () => clearTimeout(timer))

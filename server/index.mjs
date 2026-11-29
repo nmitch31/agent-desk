@@ -7,6 +7,7 @@ import { createServer } from "node:http"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { extname, join, normalize } from "node:path"
 import { timingSafeEqual } from "node:crypto"
+import { pathToFileURL } from "node:url"
 
 import { loadConfig } from "./config.mjs"
 import { Desk } from "./desk.mjs"
@@ -74,7 +75,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     if (!existsSync(file)) {
       return send(res, 503, "The page is not built yet. Run `npm run setup` in the agent-desk folder, then reload.")
     }
-    const immutable = rel.startsWith("/assets/") || rel.startsWith("assets/")
+    const immutable = /^[\/]?assets[\/]/.test(rel) // normalize() gives backslashes on Windows
     send(res, 200, readFileSync(file), {
       "Content-Type": TYPES[extname(file)] || "application/octet-stream",
       "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "no-store",
@@ -125,7 +126,8 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
   return { server, desk, store, config }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Started directly (node server/index.mjs), not imported by the tests. pathToFileURL gives the same form on Windows too.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { server, desk, config } = createDesk()
   desk.recover()
   server.listen(config.port, config.host, () => {

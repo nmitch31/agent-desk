@@ -34,11 +34,11 @@ export function scopes(config) {
   ].map((s) => ({ ...s, path: tildeOf(s.file) }))
 }
 
-// How a write is confirmed on this machine: "dialog" (macOS, or Linux with zenity), "none" (switched off by the
+// How a write is confirmed on this machine: "dialog" (macOS, Windows, or Linux with zenity), "none" (switched off by the
 // owner) or "unavailable" (no way to ask, so nothing is written).
 export function confirmKind(config, platform = process.platform, has = hasCommand) {
   if (config.permissionConfirm === "none") return "none"
-  if (platform === "darwin") return "dialog"
+  if (platform === "darwin" || platform === "win32") return "dialog"
   return platform === "linux" && has("zenity") ? "dialog" : "unavailable"
 }
 
@@ -54,14 +54,26 @@ export function confirmDialog(message, platform = process.platform) {
         "-e", "return button returned of result", "-e", "end run", message]
     : ["zenity", "--question", "--title=Agent Desk: add Claude Code permissions", "--ok-label=Add", "--cancel-label=Cancel",
         "--default-cancel", `--timeout=${DIALOG_SECONDS}`, "--no-markup", "--width=560", `--text=${message}`]
+  // Windows: a topmost message box from PowerShell. The message travels in an environment variable, so nothing in it
+  // is read as code; OK is the "Add" answer and Cancel is the default button.
+  const env = platform === "win32" ? { ...process.env, DESK_CONFIRM_TEXT: `${message}\n\nClick OK to add, or Cancel.` } : process.env
+  const win = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+    "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; " +
+    "[System.Windows.Forms.MessageBox]::Show($f, $env:DESK_CONFIRM_TEXT, 'Agent Desk: add Claude Code permissions', " +
+    "'OKCancel', 'Warning', 'Button2').ToString()"]
+  const cmd = platform === "win32" ? win : args
   return new Promise((resolve) => {
     let out = ""
     let child
-    try { child = spawn(args[0], args.slice(1), { stdio: ["ignore", "pipe", "ignore"] }) } catch { return resolve(false) }
+    try { child = spawn(cmd[0], cmd.slice(1), { stdio: ["ignore", "pipe", "ignore"], env }) } catch { return resolve(false) }
     const timer = setTimeout(() => child.kill("SIGKILL"), (DIALOG_SECONDS + 15) * 1000)
     child.stdout.on("data", (b) => { out += b })
     child.on("error", () => { clearTimeout(timer); resolve(false) })
-    child.on("close", (code) => { clearTimeout(timer); resolve(code === 0 && (platform !== "darwin" || out.trim() === "Add")) })
+    child.on("close", (code) => {
+      clearTimeout(timer)
+      const said = out.trim()
+      resolve(code === 0 && (platform === "darwin" ? said === "Add" : platform === "win32" ? said === "OK" : true))
+    })
   })
 }
 
