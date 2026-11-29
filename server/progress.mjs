@@ -42,6 +42,35 @@ export function ruleFor(tool, input) {
   return /^(mcp__[A-Za-z0-9_.-]+|WebFetch|WebSearch)$/.test(name) ? name : ""
 }
 
+// The transcript keeps what the terminal shows, within limits so a long run stays quick to send to the page.
+const SAY_KEEP = 20000 // characters of each message the agent writes between steps
+const OUT_KEEP = 6000 // characters of a tool's output
+const ARG_KEEP = 8000 // characters of each field of a tool's input (a command, an edit's old and new text)
+
+function clip(value, limit) {
+  const text = String(value ?? "")
+  return text.length <= limit ? text : `${text.slice(0, limit)}\n… (${(text.length - limit).toLocaleString("en-US")} more characters)`
+}
+
+// The parts of a tool call's input the page shows in full: a command, an edit (as a diff), a new file. Other tools show
+// their one-line detail, plus their input as JSON when there is more to it.
+function toolInput(name, input) {
+  const data = input && typeof input === "object" ? input : {}
+  if (name === "Bash") return { command: clip(data.command, ARG_KEEP) }
+  if (name === "Edit") return { file_path: data.file_path, old_string: clip(data.old_string, ARG_KEEP), new_string: clip(data.new_string, ARG_KEEP), replace_all: !!data.replace_all }
+  if (name === "MultiEdit") return { file_path: data.file_path, edits: (Array.isArray(data.edits) ? data.edits : []).slice(0, 20).map((e) => ({ old_string: clip(e?.old_string, ARG_KEEP), new_string: clip(e?.new_string, ARG_KEEP) })) }
+  if (name === "Write") return { file_path: data.file_path, content: clip(data.content, ARG_KEEP) }
+  const json = JSON.stringify(data)
+  return json && json !== "{}" ? { json: clip(json, 2000) } : undefined
+}
+
+// A tool result's text: a string, or a list of text (and image) blocks.
+function resultText(content) {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content.map((c) => (c?.type === "text" ? c.text : c?.type === "image" ? "[image]" : "")).filter(Boolean).join("\n")
+}
+
 const sumTokens = (u) => ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
   .reduce((a, k) => a + (Number(u?.[k]) || 0), 0)
 
@@ -59,6 +88,10 @@ export class Progress {
     this.messages = new Map() // message id -> [tokens held, output tokens]; a message streams as several events
     this.final = null
     this.codex = null // set by the first Codex event: { said, error, done, items, tokens, output }
+    this.toolAt = new Map() // tool_use id -> index in steps, so its output lands on its step
+    this.results = [] // one per turn: a message sent into a running reply can start another turn in the same run
+    this.echoes = 0 // user messages the run has read (--replay-user-messages), the first one included
+    this.resultAfterEcho = false // the newest event of note is a result, not a message still being answered
   }
 
   feed(line) {
@@ -91,26 +124,58 @@ export class Progress {
           else if (name === "Agent" || name === "Task") this.subagents++
         }
       }
-      for (const item of message.content || []) {
-        if (!item || typeof item !== "object") continue
-        if (item.type === "tool_use") this.steps.push({ tool: item.name || "tool", detail: toolDetail(item.input) })
-        else if (item.type === "text" && String(item.text || "").trim()) this.steps.push({ say: short(item.text, 400) })
+      // Subagents' own steps stay out of the transcript (they are counted); the main agent's are kept in full.
+      if (!event.parent_tool_use_id) {
+        for (const item of message.content || []) {
+          if (!item || typeof item !== "object") continue
+          if (item.type === "tool_use") {
+            const name = String(item.name || "tool")
+            if (item.id) this.toolAt.set(item.id, this.steps.length)
+            this.steps.push({ tool: name, detail: toolDetail(item.input), id: item.id, input: toolInput(name, item.input) })
+          } else if (item.type === "text" && String(item.text || "").trim()) {
+            this.steps.push({ say: clip(String(item.text).trim(), SAY_KEEP) })
+            this.draft = "" // the text being written is now a finished step; don't show it twice
+          }
+        }
+      }
+    } else if (kind === "user" && !event.parent_tool_use_id) {
+      const content = event.message?.content
+      if (typeof content === "string" || event.isReplay) {
+        // A message from the person: the first is the request itself, later ones were sent into the running reply.
+        this.echoes++
+        this.resultAfterEcho = false
+        const text = typeof content === "string" ? content : resultText(content)
+        if (this.echoes > 1 && text.trim()) this.steps.push({ user: clip(text.trim(), SAY_KEEP) })
+      } else if (Array.isArray(content)) {
+        for (const c of content) {
+          if (c?.type !== "tool_result" || !this.toolAt.has(c.tool_use_id)) continue
+          const step = this.steps[this.toolAt.get(c.tool_use_id)]
+          step.out = clip(resultText(c.content), OUT_KEEP)
+          if (c.is_error) step.err = true
+        }
       }
     } else if (kind === "result") {
+      this.results.push(event)
+      this.resultAfterEcho = true
+      const all = this.results
+      const sum = (key) => all.some((e) => e[key] != null) ? all.reduce((a, e) => a + (Number(e[key]) || 0), 0) : null
+      const last = all[all.length - 1]
       this.result = {
-        text: event.result || "",
-        isError: !!event.is_error,
-        subtype: event.subtype,
-        turns: event.num_turns ?? null,
-        durationMs: event.duration_ms ?? null,
-        costUsd: event.total_cost_usd ?? null,
-        refused: (event.permission_denials || []).map((d) => ({ tool: d.tool_name || "tool", what: toolDetail(d.tool_input), rule: ruleFor(d.tool_name, d.tool_input) })),
+        // Each turn answers one message; a reply that took two turns shows both answers in order.
+        text: all.map((e) => e.result || "").filter(Boolean).join("\n\n---\n\n"),
+        isError: !!last.is_error,
+        subtype: last.subtype,
+        turns: sum("num_turns"),
+        durationMs: sum("duration_ms"),
+        costUsd: last.total_cost_usd ?? null, // already a running total for the run
+        refused: all.flatMap((e) => e.permission_denials || []).map((d) => ({ tool: d.tool_name || "tool", what: toolDetail(d.tool_input), rule: ruleFor(d.tool_name, d.tool_input) })),
       }
       const windows = event.modelUsage || {}
       const main = windows[this.modelId] || Object.values(windows)[0]
       this.contextWindow = main?.contextWindow || this.contextWindow
-      // This run's own totals (modelUsage is cumulative for the session).
-      if (event.usage) this.final = [sumTokens(event.usage), Number(event.usage.output_tokens) || 0]
+      // This run's own totals (modelUsage is cumulative for the session; usage is per turn).
+      const used = all.filter((e) => e.usage)
+      if (used.length) this.final = [used.reduce((a, e) => a + sumTokens(e.usage), 0), used.reduce((a, e) => a + (Number(e.usage.output_tokens) || 0), 0)]
     }
   }
 
@@ -125,11 +190,23 @@ export class Progress {
         if (kind === "item.completed" && String(item.text || "").trim()) {
           c.said = item.text
           this.draft = item.text
-          this.steps.push({ say: short(item.text, 400) })
+          this.steps.push({ say: clip(String(item.text).trim(), SAY_KEEP) })
         }
-      } else if (["command_execution", "mcp_tool_call", "web_search", "file_change"].includes(item.type) && !c.items.has(item.id)) {
+      } else if (["command_execution", "mcp_tool_call", "web_search", "file_change"].includes(item.type) && c.items.has(item.id)) {
+        // The call finished: its output lands on the step shown when it started.
+        const step = this.steps[this.toolAt.get(item.id)]
+        if (step && kind === "item.completed" && item.type === "command_execution") {
+          step.out = clip(item.aggregated_output ?? "", OUT_KEEP)
+          if (item.exit_code != null && item.exit_code !== 0) step.err = true
+        }
+      } else if (["command_execution", "mcp_tool_call", "web_search", "file_change"].includes(item.type)) {
         c.items.add(item.id) // one step per call, shown as soon as it starts
-        if (item.type === "command_execution") this.steps.push({ tool: "Bash", detail: short(String(item.command || "").replace(/^\S*sh -lc /, "")) })
+        this.toolAt.set(item.id, this.steps.length)
+        if (item.type === "command_execution") {
+          const command = String(item.command || "").replace(/^\S*sh -lc /, "")
+          this.steps.push({ tool: "Bash", detail: short(command), input: { command: clip(command, ARG_KEEP) } })
+          if (kind === "item.completed") { this.steps[this.steps.length - 1].out = clip(item.aggregated_output ?? "", OUT_KEEP) }
+        }
         else if (item.type === "mcp_tool_call") this.steps.push({ tool: `mcp__${item.server || "server"}__${item.tool || "tool"}`, detail: toolDetail(item.arguments) })
         else if (item.type === "web_search") this.steps.push({ tool: "WebSearch", detail: short(item.query) })
         else this.steps.push({ tool: "Edit", detail: short((item.changes || []).map((x) => x?.path || "").filter(Boolean).join(", ")) })
@@ -168,7 +245,9 @@ export class Progress {
       stepCount: this.steps.length,
       result: this.result,
       session: this.session,
-      draft: this.result ? "" : this.draft.slice(-DRAFT_KEEP),
+      draft: this.result && this.resultAfterEcho ? "" : this.draft.slice(-DRAFT_KEEP),
+      echoes: this.echoes,
+      answered: this.resultAfterEcho,
       usage: {
         modelId: this.modelId, contextTokens: this.contextTokens, contextWindow: this.contextWindow,
         tokens, outputTokens, browserCalls: this.browserCalls, subagents: this.subagents,

@@ -6,7 +6,13 @@ import { useEffect, useMemo, useRef, useState } from "react"
 
 export type Status = "queued" | "running" | "done" | "failed" | "stopped" | "cancelled"
 
-export interface Step { tool?: string; detail?: string; say?: string }
+// One entry of a run's transcript: something the agent wrote (say), a message sent into the working run (user), or a
+// tool call with what the page shows of its input and the output it gave back.
+export interface StepInput {
+  command?: string; file_path?: string; old_string?: string; new_string?: string; replace_all?: boolean
+  edits?: { old_string?: string; new_string?: string }[]; content?: string; json?: string
+}
+export interface Step { tool?: string; detail?: string; say?: string; user?: string; id?: string; input?: StepInput; out?: string; err?: boolean }
 export interface Link { url: string; label: string }
 
 export interface Request {
@@ -36,9 +42,26 @@ export interface Request {
   links?: Link[]
   lastStep?: Step | null
   stopRequested?: boolean
+  steers?: { text: string; at: string }[] // messages sent into the run while it worked
 }
 
-export interface Detail extends Request { steps?: Step[]; stepCount?: number; draft?: string; stderr?: string }
+// stepFrom is the index of steps[0] in the run's whole transcript.
+export interface Detail extends Request { steps?: Step[]; stepFrom?: number; stepCount?: number; draft?: string; stderr?: string }
+
+// Where a running reply's next fetch starts: the first step still waiting for its output, else after the last one.
+function nextFrom(d: Detail): number {
+  const steps = d.steps || []
+  const from = d.stepFrom || 0
+  const pending = steps.findIndex((s) => !!s.tool && s.out === undefined)
+  return from + (pending < 0 ? steps.length : pending)
+}
+
+// Lay newly fetched steps over the ones already held, from the index they start at.
+function mergeSteps(had: Detail, next: Detail): Detail {
+  const hadFrom = had.stepFrom || 0
+  const keep = (had.steps || []).slice(0, Math.max(0, (next.stepFrom || 0) - hadFrom))
+  return { ...next, stepFrom: hadFrom, steps: [...keep, ...(next.steps || [])] }
+}
 
 export interface State {
   generatedAt: string
@@ -230,7 +253,11 @@ export function useDetails(thread: Thread | undefined, recent = 40) {
         const had = cache.current[r.id]
         if (had && had.status === r.status && !isActive(r) && sameJson(had.needs, r.needs)) return
         try {
-          const d = (await (await fetch(`/api/request/${r.id}`, { cache: "no-store" })).json()) as Detail
+          // A running reply already held asks only for the steps it does not have yet; anything else is fetched whole.
+          const more = had && r.status === "running" && had.status === "running"
+          const url = more ? `/api/request/${r.id}?from=${nextFrom(had)}` : `/api/request/${r.id}`
+          const got = (await (await fetch(url, { cache: "no-store" })).json()) as Detail
+          const d = more ? mergeSteps(had, got) : got
           cache.current[r.id] = d
           if (alive) setDetails((prev) => ({ ...prev, [r.id]: d }))
         } catch { /* keep the list row; the next load tries again */ }

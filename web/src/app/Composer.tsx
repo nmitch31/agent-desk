@@ -37,6 +37,9 @@ export function Composer({ t, state, text, setText, model, setModel, flash, boxR
     return () => window.removeEventListener("desk-permission", on)
   }, [])
   const send = () => { if (text.trim() && !sending) onSend() }
+  // A working Claude reply on the chosen model takes the message at once (the server decides the same way).
+  const working = t?.items.find((r) => r.status === "running")
+  const steer = !!working && working.provider !== "openai" && working.model === model && !t?.items.some((r) => r.status === "queued")
 
   return (
     <form
@@ -44,7 +47,9 @@ export function Composer({ t, state, text, setText, model, setModel, flash, boxR
       className="shrink-0 border-t bg-background/95 px-3 pt-3 pb-3 backdrop-blur supports-backdrop-filter:bg-background/80 sm:px-5"
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <label htmlFor="desk-text" className="text-muted-foreground">{t ? "Follow up in this conversation" : "New conversation"}</label>
+        <label htmlFor="desk-text" className={steer ? "font-medium text-sky-700 dark:text-sky-300" : "text-muted-foreground"}>
+          {steer ? "Add to the working reply: it reads this after its current step" : t ? "Follow up in this conversation" : "New conversation"}
+        </label>
         {modelNote && <span className="text-amber-700 dark:text-amber-400">{modelNote}</span>}
       </div>
       <div className="relative">
@@ -54,7 +59,7 @@ export function Composer({ t, state, text, setText, model, setModel, flash, boxR
           value={text}
           maxLength={20000}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Hand off a task or ask a question. It keeps working after you close this page."
+          placeholder={steer ? "Correct it, add a detail, or change the plan while it works." : "Hand off a task or ask a question. It keeps working after you close this page."}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }}
           className="pr-12"
         />
@@ -89,7 +94,7 @@ export function Composer({ t, state, text, setText, model, setModel, flash, boxR
             : <Button type="button" variant="ghost" size="xs" className="gap-1 text-muted-foreground" disabled={t.active}
                 title={t.active ? "Wait for it to finish first" : "Move this conversation to Archived; a follow-up brings it back"}
                 onClick={async () => { const res = await archive(t.id, true); if (res?.ok) onArchived() }}><Archive className="size-3.5" /> Archive</Button>)}
-          <Button type="submit" disabled={!text.trim() || sending} className="rounded-full px-4">{sending ? "Sending..." : "Send"}</Button>
+          <Button type="submit" disabled={!text.trim() || sending} className="rounded-full px-4">{sending ? "Sending..." : steer ? "Send now" : "Send"}</Button>
         </div>
       </div>
     </form>

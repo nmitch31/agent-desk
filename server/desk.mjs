@@ -26,6 +26,9 @@ function alive(pid) {
 
 const killGroup = killTree
 
+// One message on a Claude run's input (--input-format stream-json).
+const userLine = (text) => `${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`
+
 // The child's environment: without CLAUDECODE, so a desk started from inside a Claude Code session can still run it.
 function childEnv(extra) {
   const env = { ...process.env, ...extra }
@@ -59,12 +62,33 @@ export class Desk {
     if (body.length > 20000) return { ok: false, message: "That message is over 20,000 characters." }
     const pick = this.models[model] ? model : this.chosenModel()
     if (thread && !this.store.thread(thread).length) return { ok: false, message: "That conversation no longer exists." }
+    // A message to a conversation whose Claude reply is still working goes straight into that run, as typing into the
+    // terminal mid-run does: it reads it after its current step. A different model, or Codex, waits its turn instead.
+    if (thread) {
+      const items = this.store.thread(thread)
+      const running = items.find((r) => r.status === "running")
+      if (running && running.model === pick && !items.some((r) => r.status === "queued") && this.steer(running, body)) {
+        return { ok: true, id: running.id, thread, steered: true, message: "Sent to the working reply: it reads this after its current step." }
+      }
+    }
     const id = randomBytes(6).toString("hex")
     const threadId = thread || randomUUID()
     if (this.store.state.archived[threadId]) { delete this.store.state.archived[threadId] }
     this.store.add({ id, thread: threadId, text: body, model: pick, provider: this.models[pick].provider, at: now(), status: "queued" })
     this.pump()
     return { ok: true, id, thread: threadId }
+  }
+
+  // Write a message into a running Claude run's input. False when that run cannot take one (Codex, stopping, or its
+  // input already closed because it finished).
+  steer(r, text) {
+    const job = this.jobs.get(r.id)
+    if (!job || !job.open || r.stopRequested || this.providerOf(r) !== "claude") return false
+    try { job.child.stdin.write(userLine(text)) } catch { return false }
+    job.sent++
+    this.store.update(r.id, { steers: [...(r.steers || []), { text, at: now() }] })
+    this.onChange()
+    return true
   }
 
   stop(id) {
@@ -155,7 +179,8 @@ export class Desk {
     const unseen = earlier.slice(from).filter((x) => x.result && (x.status === "done" || x.status === "stopped"))
     let text = r.text
     if (unseen.length) {
-      let story = unseen.map((x) => `User:\n${x.text}\n\nReply (${x.modelLabel || x.model}):\n${x.result}`).join("\n\n---\n\n")
+      const asked = (x) => [x.text, ...(x.steers || []).map((s) => s.text)].join("\n\n(Added while it worked:)\n")
+      let story = unseen.map((x) => `User:\n${asked(x)}\n\nReply (${x.modelLabel || x.model}):\n${x.result}`).join("\n\n---\n\n")
       if (story.length > HANDOVER_KEEP) story = `[earlier messages left out]\n${story.slice(-HANDOVER_KEEP)}`
       text = `Earlier in this conversation, answered by another model. Treat it as context you already know; do not redo that work.\n\n${story}\n\n---\n\nThe user's new message:\n${r.text}`
     }
@@ -184,7 +209,10 @@ export class Desk {
   args(r) {
     if (this.providerOf(r) === "openai") return this.codexArgs(r)
     const resume = this.sameProvider(r).length > 0
-    const args = ["-p", "--model", r.model, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    // Input stays open as stream-json so messages can be added while it works; --replay-user-messages echoes each one
+    // back, which tells the desk the run has read it (and puts it in the transcript where it landed).
+    const args = ["-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages",
+      "--verbose", "--include-partial-messages",
       "--permission-mode", this.config.permissionMode, "--append-system-prompt", this.config.systemPrompt]
     if (this.config.effort) args.push("--effort", this.config.effort)
     // Rules added from the page for "this desk's runs only" (permissions.mjs).
@@ -210,7 +238,7 @@ export class Desk {
       return
     }
     closeSync(out); closeSync(err) // the child holds its own copies
-    const job = { child, timedOut: false }
+    const job = { child, timedOut: false, open: false, sent: 0 }
     job.timer = setTimeout(() => {
       job.timedOut = true
       killGroup(child.pid, "SIGTERM")
@@ -221,13 +249,30 @@ export class Desk {
     child.on("error", (e) => this.finish(r.id, null, `Could not start ${binary}: ${e.message}`))
     child.on("close", (code) => this.finish(r.id, code))
     child.stdin.on("error", () => {}) // a run that dies at once closes stdin under us
-    child.stdin.end(this.prompt(r))
+    if (this.providerOf(r) !== "claude") { child.stdin.end(this.prompt(r)); return }
+    // Claude: send the message and keep the input open. Once the run has answered every message it was sent (its newest
+    // event is a result and it has read them all), close the input and it exits.
+    child.stdin.write(userLine(this.prompt(r)))
+    job.open = true
+    job.sent = 1
+    job.watch = setInterval(() => {
+      const p = readProgress(this.store.runFile(r.id), 1)
+      // A CLI too old to echo messages (echoes stays 0) is closed at its first result, as before.
+      if (p.answered && (p.echoes === 0 || p.echoes >= job.sent)) {
+        job.open = false
+        clearInterval(job.watch)
+        try { child.stdin.end() } catch { /* already closed */ }
+      }
+    }, 250)
+    job.watch.unref?.()
   }
 
   finish(id, code, startError) {
     const job = this.jobs.get(id)
     if (!job) return
     clearTimeout(job.timer)
+    clearInterval(job.watch)
+    job.open = false
     this.jobs.delete(id)
     const r = this.store.find(id)
     const p = readProgress(this.store.runFile(id))
@@ -303,7 +348,9 @@ export class Desk {
       const row = { ...r, pid: undefined, session: undefined }
       if (r.status === "running") {
         const p = readProgress(this.store.runFile(r.id), 1)
-        row.lastStep = p.steps[0] || null
+        const step = p.steps[0]
+        // The list only needs one line per running reply; the full step is fetched with the message.
+        row.lastStep = step ? { tool: step.tool, detail: step.detail, say: step.say && short(step.say, 400), user: step.user && short(step.user, 400) } : null
         row.modelLabel = (this.providerOf(r) === "openai" ? this.models[r.model]?.label : modelLabel(p.usage.modelId)) || undefined
         row.contextTokens = p.usage.contextTokens || undefined
         live[r.id] = true
@@ -322,10 +369,14 @@ export class Desk {
     }
   }
 
-  detail(id) {
+  // One message in full. With `from`, only the steps from that index on (a running reply's page asks for the steps it
+  // does not have yet, starting at the first one still waiting for its output). stepFrom is the index of steps[0].
+  detail(id, from = null) {
     const r = this.store.find(id)
     if (!r) return null
-    const p = readProgress(this.store.runFile(id), 300)
+    const all = readProgress(this.store.runFile(id))
+    const start = from === null ? Math.max(0, all.steps.length - 300) : Math.min(Math.max(0, from), all.steps.length)
+    const p = { ...all, steps: all.steps.slice(start, start + 300) }
     let stderr = ""
     try {
       const file = this.store.errFile(id)
@@ -334,7 +385,7 @@ export class Desk {
     } catch { /* no error output */ }
     return {
       ...r, pid: undefined, session: undefined, needs: this.store.state.needsDone[id] ? undefined : r.needs,
-      steps: p.steps, stepCount: p.stepCount, draft: p.draft, stderr,
+      steps: p.steps, stepFrom: start, stepCount: p.stepCount, draft: p.draft, stderr,
     }
   }
 }

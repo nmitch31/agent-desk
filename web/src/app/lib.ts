@@ -1,5 +1,18 @@
 // Helpers for the page. Pure functions only (no components), so the component files stay Fast Refresh friendly.
+import { createContext } from "react"
+
 import { statusLabel, type Link, type Request, type Thread } from "@/shared/desk"
+
+// The folder runs start in, so the transcript can show paths inside it the way the terminal does (relative).
+export const WorkdirContext = createContext("")
+export function relPath(text: string | undefined, workdir: string): string {
+  if (!text || !workdir) return text || ""
+  const norm = (p: string) => p.split("\\").join("/")
+  const base = norm(workdir).replace(/\/+$/, "")
+  const t = norm(text)
+  const at = t.toLowerCase().indexOf(base.toLowerCase() + "/")
+  return at < 0 ? text : t.slice(0, at) + t.slice(at + base.length + 1)
+}
 
 export type Tone = "sky" | "amber" | "pink" | "violet" | "neutral" | "green" | "red"
 
@@ -22,8 +35,9 @@ export function shortTool(tool: string): string {
   return m ? `${m[1].replace(/^claude_ai_/, "")} / ${m[2]}` : tool
 }
 
-export function stepText(s?: { tool?: string; detail?: string; say?: string } | null): string {
+export function stepText(s?: { tool?: string; detail?: string; say?: string; user?: string } | null): string {
   if (!s) return "Starting up..."
+  if (s.user) return "Reading the message you added..."
   return s.tool ? `${shortTool(s.tool)}${s.detail ? `: ${s.detail}` : ""}` : s.say || "Thinking..."
 }
 

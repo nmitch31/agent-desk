@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 import { openPermission, stopRequest } from "@/shared/actions"
 import { ago, duration, fmtTok, local, type Detail, type Request, type Thread } from "@/shared/desk"
 import { queuedWhy, shortTool, stepText } from "./lib"
+import { Transcript } from "./Transcript"
 import { AuthorMark, Markdown, StatusBadge } from "./parts"
 import Alert25 from "./ui/alert-25"
 import Button9 from "./ui/button-9"
@@ -126,25 +127,12 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest }: {
           <Collapsible1 className="mt-3" title="Error output" contentClassName="max-h-72 overflow-auto font-mono text-xs whitespace-pre-wrap text-red-700 dark:text-red-300">{d.stderr}</Collapsible1>
         )}
         {steps.length > 0 && r.status !== "running" && (
-          <Collapsible1 className="mt-3" title={`${d?.stepCount ?? steps.length} step${(d?.stepCount ?? steps.length) === 1 ? "" : "s"} taken`} contentClassName="max-h-72 overflow-auto">
-            <Steps d={d!} />
+          <Collapsible1 className="mt-3" title={`How it got there: ${d?.stepCount ?? steps.length} step${(d?.stepCount ?? steps.length) === 1 ? "" : "s"}`} contentClassName="max-h-[36rem] overflow-auto py-3">
+            <Transcript steps={steps} from={d?.stepFrom || 0} />
           </Collapsible1>
         )}
       </div>
     </Rail>
-  )
-}
-
-function Steps({ d }: { d: Detail }) {
-  const steps = d.steps || []
-  const hidden = (d.stepCount || 0) - steps.length
-  return (
-    <ol className="list-decimal space-y-0.5 pl-5 text-xs">
-      {hidden > 0 && <li className="list-none text-muted-foreground italic">...{hidden} earlier steps not shown</li>}
-      {steps.map((s, i) => s.tool
-        ? <li key={i} className="[overflow-wrap:anywhere]"><span className="font-mono text-sky-700 dark:text-sky-300">{shortTool(s.tool)}</span> {s.detail}</li>
-        : <li key={i} className="text-muted-foreground italic [overflow-wrap:anywhere]">{s.say}</li>)}
-    </ol>
   )
 }
 
@@ -167,10 +155,9 @@ function Live({ r, d, now, timeoutSeconds }: { r: Request; d?: Detail; now: numb
           {d?.stepCount ? <span>{d.stepCount} steps</span> : null}
         </div>
       </div>
+      {steps.length > 0 && <Transcript steps={steps} from={d?.stepFrom || 0} live />}
       {draft && <div aria-live="off"><Markdown text={draft} draft /></div>}
-      {steps.length > 0 && (
-        <Collapsible1 title={`Steps so far (${d?.stepCount ?? steps.length})`} contentClassName="max-h-60 overflow-auto"><Steps d={d!} /></Collapsible1>
-      )}
     </div>
   )
 }
+

@@ -54,7 +54,7 @@ describe("progress", () => {
     ]) p.feed(JSON.stringify(e))
     const o = p.out()
     assert.equal(o.session, "abc")
-    assert.deepEqual(o.steps, [{ tool: "Bash", detail: "'ls -la'" }, { say: "All done" }])
+    assert.deepEqual(o.steps, [{ tool: "Bash", detail: "'ls -la'", input: { command: "'ls -la'" }, out: "" }, { say: "All done" }])
     assert.deepEqual([o.result.text, o.result.isError, o.usage.tokens, o.usage.outputTokens], ["All done", false, 1000, 100])
   })
 })
@@ -108,8 +108,14 @@ describe("desk end to end with a fake claude", () => {
     await until((s) => s.titles[sent.thread] === "Fake Title For Test")
 
     const d = await (await fetch(`${base}/api/request/${sent.id}`)).json()
-    assert.equal(d.steps[0].tool, "Bash")
-    assert.equal(d.steps[0].detail, "List files")
+    assert.deepEqual(d.steps[0], { say: "First I'll list the files." })
+    assert.equal(d.steps[1].tool, "Bash")
+    assert.equal(d.steps[1].detail, "List files")
+    assert.equal(d.steps[1].input.command, "ls")
+    assert.equal(d.steps[1].out, "a.txt\nb.txt")
+    assert.equal(d.stepFrom, 0)
+    const later = await (await fetch(`${base}/api/request/${sent.id}?from=1`)).json()
+    assert.deepEqual([later.stepFrom, later.steps.length, later.steps[0].tool], [1, 1, "Bash"])
 
     const follow = await (await post("/api/send", { text: "second", model: "haiku", thread: sent.thread })).json()
     s = await until((s) => s.requests.find((r) => r.id === follow.id)?.status === "done")
@@ -133,13 +139,28 @@ describe("desk end to end with a fake claude", () => {
 
   it("queues a follow-up behind a running reply and stops on request", async () => {
     const a = await (await post("/api/send", { text: "sleep please" })).json()
-    const b = await (await post("/api/send", { text: "after", thread: a.thread })).json()
+    // Another model cannot join a working reply, so it waits its turn.
+    const b = await (await post("/api/send", { text: "after", model: "haiku", thread: a.thread })).json()
+    assert.notEqual(b.id, a.id)
     let s = await until((s) => s.requests.find((r) => r.id === a.id)?.lastStep?.tool === "Bash")
     assert.equal(s.requests.find((r) => r.id === b.id).status, "queued")
     assert.equal(s.requests.find((r) => r.id === a.id).lastStep.tool, "Bash")
     assert.equal((await (await post("/api/stop", { id: a.id })).json()).ok, true)
     s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "stopped"
       && s.requests.find((r) => r.id === b.id)?.status === "done")
+  })
+
+  it("sends a message into a working reply, which answers it in the same run", async () => {
+    const a = await (await post("/api/send", { text: "steer me", model: "opus" })).json()
+    await until((s) => s.requests.find((r) => r.id === a.id)?.lastStep?.tool === "Bash")
+    const b = await (await post("/api/send", { text: "change of plan", model: "opus", thread: a.thread })).json()
+    assert.deepEqual([b.ok, b.steered, b.id], [true, true, a.id])
+    const s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
+    assert.equal(s.requests.filter((r) => r.thread === a.thread).length, 1) // no new message was queued
+    const d = await (await fetch(`${base}/api/request/${a.id}`)).json()
+    assert.match(d.result, /Done \(new\): steer me \+ change of plan/)
+    assert.deepEqual(d.steps.at(-1), { user: "change of plan" })
+    assert.equal(d.steers[0].text, "change of plan")
   })
 
   it("offers OpenAI models, runs one through codex, and hands the conversation over on a switch", async () => {

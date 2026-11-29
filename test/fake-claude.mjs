@@ -1,27 +1,49 @@
 #!/usr/bin/env node
-// Stands in for the `claude` CLI in tests: reads the prompt from stdin and prints stream-json events like a real run.
-// The prompt steers it: "sleep" keeps it running until killed, "fail" ends with an error result, "die" exits with no result.
+// Stands in for the `claude` CLI in tests. Like a real run with --input-format stream-json, it reads messages from stdin
+// one JSON line at a time, echoes each back (--replay-user-messages), prints stream-json events, and exits when its
+// input closes. The first message steers it: "sleep" keeps it running until killed, "fail" ends with an error result,
+// "die" exits with no result, and "steer" waits for a second message and answers both.
 import { readFileSync } from "node:fs"
+import { createInterface } from "node:readline"
 
 const args = process.argv.slice(2)
-const prompt = readFileSync(0, "utf8")
 const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
-if (args.includes("--system-prompt")) { process.stdout.write("Fake Title For Test\n"); process.exit(0) }
+if (args.includes("--system-prompt")) { readFileSync(0, "utf8"); process.stdout.write("Fake Title For Test\n"); process.exit(0) }
 const session = flag("--session-id") || flag("--resume")
 const model = `claude-${flag("--model")}-5-5`
 const out = (e) => process.stdout.write(`${JSON.stringify({ session_id: session, ...e })}\n`)
+const resumed = args.includes("--resume") ? "resumed" : "new"
 
-out({ type: "system", subtype: "init", model })
-out({ type: "stream_event", event: { type: "message_start" } })
-out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Working on it" } } })
-out({ type: "assistant", message: { id: "m1", model, usage: { input_tokens: 100, cache_read_input_tokens: 900, output_tokens: 20 },
-  content: [{ type: "tool_use", name: "Bash", input: { command: "ls", description: "List files" } }] } })
-if (prompt.includes("die")) process.exit(3)
-if (prompt.includes("sleep")) setInterval(() => {}, 1000)
-else {
-  const resumed = args.includes("--resume") ? "resumed" : "new"
-  const text = prompt.includes("fail") ? "It broke." : `Done (${resumed}): ${prompt.trim()}\n\nSee https://example.com/pr/1.\n\n## What you need to do\n- Approve the PR\n- Sign in to the dashboard`
+function finish(prompt, answer) {
+  const text = prompt.includes("fail") ? "It broke." : `Done (${resumed}): ${answer}\n\nSee https://example.com/pr/1.\n\n## What you need to do\n- Approve the PR\n- Sign in to the dashboard`
   out({ type: "result", subtype: "success", is_error: prompt.includes("fail"), result: text, num_turns: 2, duration_ms: 1500,
     total_cost_usd: 0.05, usage: { input_tokens: 200, output_tokens: 40 }, modelUsage: { [model]: { contextWindow: 200000 } },
     permission_denials: prompt.includes("refuse") ? [{ tool_name: "Bash", tool_input: { command: "rm -rf x" } }] : [] })
 }
+
+function run(prompt) {
+  out({ type: "system", subtype: "init", model })
+  out({ type: "stream_event", event: { type: "message_start" } })
+  out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Working on it" } } })
+  out({ type: "assistant", message: { id: "m1", model, usage: { input_tokens: 100, cache_read_input_tokens: 900, output_tokens: 20 },
+    content: [{ type: "text", text: "First I'll list the files." }] } })
+  out({ type: "assistant", message: { id: "m1", model, usage: { input_tokens: 100, cache_read_input_tokens: 900, output_tokens: 20 },
+    content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls", description: "List files" } }] } })
+  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "a.txt\nb.txt" }] } })
+  if (prompt.includes("die")) process.exit(3)
+  if (prompt.includes("sleep")) return setInterval(() => {}, 1000)
+  if (prompt.includes("steer")) { waiting = (added) => finish(prompt, `${prompt.trim()} + ${added}`); return }
+  finish(prompt, prompt.trim())
+}
+
+let waiting = null
+let first = true
+const lines = createInterface({ input: process.stdin })
+lines.on("line", (line) => {
+  if (!line.trim()) return
+  let text = line
+  try { const content = JSON.parse(line)?.message?.content; if (typeof content === "string") text = content } catch { /* plain text */ }
+  out({ type: "user", isReplay: true, message: { role: "user", content: text } })
+  if (first) { first = false; run(text) } else if (waiting) { const w = waiting; waiting = null; w(text) }
+})
+lines.on("close", () => process.exit(0))

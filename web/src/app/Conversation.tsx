@@ -10,6 +10,7 @@ import { saveTitle } from "@/shared/actions"
 import { allLinks, ctxTone, runTime, sumOf } from "./lib"
 import { LinksButton } from "./Links"
 import { MessageItem } from "./Message"
+import { WorkdirContext } from "./lib"
 import { NeedsBox } from "./NeedsBox"
 import { FoldButton, FoldedStrip, StripCount } from "./panels"
 import { CtxMeter } from "./parts"
@@ -93,10 +94,12 @@ export function Conversation({ t, state, now, composer, onBack }: {
                 <span className="text-muted-foreground">{start} earlier hidden</span>
               </div>
             )}
-            {shown.map((r, i) => (
-              <MessageItem key={r.id} t={t} r={r} d={details[r.id]} now={now} timeoutSeconds={state.timeoutSeconds}
-                slots={state.maxParallel} index={start + i} latest={start + i === t.items.length - 1} />
-            ))}
+            <WorkdirContext.Provider value={state.workdir}>
+              {shown.map((r, i) => (
+                <MessageItem key={r.id} t={t} r={r} d={details[r.id]} now={now} timeoutSeconds={state.timeoutSeconds}
+                  slots={state.maxParallel} index={start + i} latest={start + i === t.items.length - 1} />
+              ))}
+            </WorkdirContext.Provider>
           </div>
         </div>
         {composer}

@@ -107,7 +107,8 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
       if (req.method === "GET" && url.pathname === "/api/state") return send(res, 200, { ...desk.snapshot(), permission })
       const detail = /^\/api\/request\/([a-f0-9]{6,32})$/.exec(url.pathname)
       if (req.method === "GET" && detail) {
-        const d = desk.detail(detail[1])
+        const from = url.searchParams.get("from")
+        const d = desk.detail(detail[1], from !== null && /^\d+$/.test(from) ? Number(from) : null)
         return d ? send(res, 200, d) : send(res, 404, { ok: false, message: "Unknown message." })
       }
       if (req.method === "POST" && actions[url.pathname]) {
