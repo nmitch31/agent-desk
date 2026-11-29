@@ -4,7 +4,7 @@ import { Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { ago, type Filter, type Thread } from "@/shared/desk"
+import { ago, type Filter, type Project, type Thread } from "@/shared/desk"
 import { ctxTone } from "./lib"
 import { FoldButton } from "./panels"
 import { StatusBadge, ThreadMark } from "./parts"
@@ -12,8 +12,11 @@ import Badge9 from "./ui/badge-9"
 import Badge12 from "./ui/badge-12"
 import Tabs4 from "./ui/tabs-4"
 
-export function ThreadList({ threads, shown, filter, onFilter, current, onSelect, onNew, now, unread, onFold }: {
+export function ThreadList({ threads, shown, filter, onFilter, current, onSelect, onNew, now, unread, onFold, projects, project, onProject }: {
   threads: Thread[]
+  projects: Project[]
+  project: string // "all", "none" or a project id
+  onProject: (v: string) => void
   shown: Thread[]
   filter: Filter
   onFilter: (f: Filter) => void
@@ -24,7 +27,9 @@ export function ThreadList({ threads, shown, filter, onFilter, current, onSelect
   unread: (t: Thread) => number
   onFold?: () => void
 }) {
-  const open = threads.filter((t) => !t.archived)
+  const inView = project === "all" ? threads : threads.filter((t) => t.project === (project === "none" ? "" : project))
+  const open = inView.filter((t) => !t.archived)
+  const names = Object.fromEntries(projects.map((p) => [p.id, p.name]))
   const listRef = useRef<HTMLDivElement>(null)
   // Keep the selected row in view when Shift+Up/Down moves it.
   useEffect(() => {
@@ -42,6 +47,21 @@ export function ThreadList({ threads, shown, filter, onFilter, current, onSelect
           {onFold && <span className="hidden md:flex"><FoldButton side="left" label="conversations" onClick={onFold} /></span>}
         </span>
       </div>
+      {projects.length > 0 && (
+        <div className="px-3 pb-2">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>Project</span>
+            <select value={project} onChange={(e) => onProject(e.target.value)}
+              className="h-7 min-w-0 flex-1 rounded-lg border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+              <option value="all">All projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.name} ({threads.filter((t) => t.project === p.id && !t.archived).length})</option>
+              ))}
+              <option value="none">No project</option>
+            </select>
+          </label>
+        </div>
+      )}
       <div className="px-3 pb-3">
         <Tabs4
           label="Show"
@@ -59,13 +79,13 @@ export function ThreadList({ threads, shown, filter, onFilter, current, onSelect
         {shown.length === 0 && (
           <p className="p-4 text-sm text-muted-foreground">{filter === "all" ? "Nothing yet. Your conversations appear here." : "Nothing here."}</p>
         )}
-        {shown.map((t) => <Row key={t.id} t={t} selected={t.id === current} onSelect={onSelect} now={now} unread={unread(t)} />)}
+        {shown.map((t) => <Row key={t.id} t={t} project={names[t.project] || ""} selected={t.id === current} onSelect={onSelect} now={now} unread={unread(t)} />)}
       </div>
     </aside>
   )
 }
 
-function Row({ t, selected, onSelect, now, unread }: { t: Thread; selected: boolean; onSelect: (id: string) => void; now: number; unread: number }) {
+function Row({ t, project, selected, onSelect, now, unread }: { t: Thread; project: string; selected: boolean; onSelect: (id: string) => void; now: number; unread: number }) {
   const running = t.items.some((r) => r.status === "running")
   return (
     <button
@@ -89,6 +109,7 @@ function Row({ t, selected, onSelect, now, unread }: { t: Thread; selected: bool
         </span>
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
           <StatusBadge r={t.chip} />
+          {project && <Badge12 tone="violet" className="max-w-[10rem] truncate" title={`Project: ${project}`}>{project}</Badge12>}
           {t.needs && <Badge12 tone="amber" className="font-semibold">needs you · {t.needs.items.length}</Badge12>}
           {t.refused > 0 && <Badge12 tone="neutral" className="bg-red-500/10 text-red-700 dark:text-red-300" title="The permission mode refused actions in the last reply">refused · {t.refused}</Badge12>}
           <span className="ml-auto flex items-center gap-1.5">

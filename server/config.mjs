@@ -61,7 +61,35 @@ export function loadConfig(env = process.env) {
     throw new Error(`DESK_HOST is ${config.host}, which other machines can reach, but DESK_TOKEN is empty. Set DESK_TOKEN to a long random string first.`)
   }
   config.models = { ...CLAUDE_MODELS, ...openaiModels(env, config) }
+  config.projects = loadProjects(tilde(env.DESK_PROJECTS || join(ROOT, "projects.json")))
   return config
+}
+
+// Projects: the folders conversations can belong to (projects.json, or DESK_PROJECTS; see projects.example.json).
+// Each one's runs start in its own folder, so its CLAUDE.md and .claude/settings.json apply; `read` names files the
+// agent reads before it changes anything; `maxRunning` (default 1) is how many of its conversations may run at once,
+// so two runs never edit the same repo together; `addDirs` are extra folders its Claude runs may use.
+export function loadProjects(file) {
+  if (!existsSync(file)) return []
+  let list
+  try { list = JSON.parse(readFileSync(file, "utf8")) } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`) }
+  list = Array.isArray(list) ? list : list?.projects
+  if (!Array.isArray(list)) throw new Error(`${file} must hold a list of projects (or { "projects": [...] }).`)
+  const seen = new Set()
+  return list.map((p, i) => {
+    const id = String(p?.id || "")
+    if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(id) || seen.has(id)) throw new Error(`${file}: project ${i + 1} needs a unique id of lowercase letters, digits and dashes.`)
+    if (!p.path) throw new Error(`${file}: project "${id}" needs a path.`)
+    seen.add(id)
+    const path = tilde(String(p.path))
+    return {
+      id, path, name: String(p.name || id), missing: !existsSync(path),
+      read: (Array.isArray(p.read) ? p.read : []).map((x) => tilde(String(x))),
+      addDirs: (Array.isArray(p.addDirs) ? p.addDirs : []).map((x) => tilde(String(x))),
+      maxRunning: Number.isInteger(p.maxRunning) && p.maxRunning > 0 ? p.maxRunning : 1,
+      notes: p.notes ? String(p.notes) : "",
+    }
+  })
 }
 
 // Every model the page offers: alias -> { label, provider, window? }. Claude models run through `claude -p`, OpenAI

@@ -1,0 +1,19 @@
+{
+  "projects": [
+    {
+      "id": "website",
+      "name": "My website",
+      "path": "~/code/my-website",
+      "read": ["~/notes/my-website.md"],
+      "maxRunning": 1,
+      "addDirs": [],
+      "notes": "Work on the dev branch, never main."
+    },
+    {
+      "id": "research",
+      "name": "Research notes",
+      "path": "~/notes/research",
+      "maxRunning": 3
+    }
+  ]
+}

@@ -3,3 +3,4 @@ data/
 desk.env
 .DS_Store
 *.log
+projects.json

@@ -21,7 +21,7 @@ async function act(url: string, payload: Record<string, unknown>): Promise<Resul
   }
 }
 
-export const sendMessage = (text: string, model: string, thread: string | null) => act("/api/send", { text, model, thread })
+export const sendMessage = (text: string, model: string, thread: string | null, project = "") => act("/api/send", { text, model, thread, project: thread ? undefined : project })
 export const saveModel = (model: string) => act("/api/model", { model })
 export const saveTitle = (thread: string, title: string) => act("/api/title", { thread, title })
 export const markNeedsDone = (id: string) => act("/api/needs-done", { id })

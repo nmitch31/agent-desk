@@ -134,6 +134,20 @@ The ones that matter most:
 | `DESK_EXTRA_ARGS` | none | Extra `claude` flags for every run, such as `--chrome` or `--add-dir ~/notes` |
 | `DESK_SYSTEM_PROMPT_FILE` | built in | Replace the instructions appended to Claude Code's system prompt |
 
+### Projects
+
+Copy `projects.example.json` to `projects.json` (or point `DESK_PROJECTS` at another file) to give conversations a project.
+A new conversation picks its project under the message box; its follow-ups stay in it, and the list can be filtered by project.
+
+| Field | What it does |
+|---|---|
+| `id`, `name` | A short id (lowercase letters, digits, dashes) and the name the page shows |
+| `path` | The folder its runs start in, so the project's own CLAUDE.md and `.claude/settings.json` apply |
+| `read` | Files the agent is told to read before it changes anything (notes, memory, rules) |
+| `maxRunning` | How many of its conversations run at once (default 1, so two runs never edit the same repo together) |
+| `addDirs` | Extra folders its Claude runs may use (`--add-dir`) |
+| `notes` | Extra instructions for every run in the project |
+
 ### Permissions
 
 Nobody is at a terminal to approve prompts, so the permission mode decides what a run may do on its own.

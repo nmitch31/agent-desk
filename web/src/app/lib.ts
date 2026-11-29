@@ -43,9 +43,10 @@ export function stepText(s?: { tool?: string; detail?: string; say?: string; use
 }
 
 // Why a queued message has not started: the earlier reply it waits for, else a free run slot.
-export function queuedWhy(t: Thread, r: Request, slots: number): string {
+export function queuedWhy(t: Thread, r: Request, slots: number, projectWait = ""): string {
   const before = t.items.slice(0, t.items.findIndex((x) => x.id === r.id))
   if (before.some((x) => x.status === "running" || x.status === "queued")) return "Starts when the reply above finishes; a conversation answers one message at a time."
+  if (projectWait) return projectWait
   return `Waiting its turn; it starts when one of the ${slots} run slots frees up.`
 }
 
@@ -65,6 +66,21 @@ export function modelOptions(models: Record<string, string>, providers: Record<s
   return [{ label: "Claude (Claude Code)", options: of("claude") }, { label: "OpenAI (Codex)", options: of("openai") }].filter((g) => g.options.length)
 }
 export const modelName = (models: Record<string, string>, key: string) => models[key] || key
+
+export const projectName = (projects: { id: string; name: string }[], id: string) => projects.find((p) => p.id === id)?.name || ""
+
+// The project picker's choices: no project, then every project (a missing folder is marked).
+export function projectOptions(projects: { id: string; name: string; missing?: boolean }[]) {
+  return [{ label: "Project", options: [{ value: "none", label: "No project" }, ...projects.map((p) => ({ value: p.id, label: p.missing ? `${p.name} (folder missing)` : p.name }))] }]
+}
+
+// Why a queued message in a project waits although a run slot is free: the project's other conversations fill its limit.
+export function projectWait(state: { requests: Request[]; projects: { id: string; name: string; maxRunning: number }[] }, t: Thread): string {
+  const p = state.projects.find((x) => x.id === t.project)
+  if (!p) return ""
+  const others = state.requests.filter((r) => r.status === "running" && r.project === p.id && r.thread !== t.id).length
+  return others >= p.maxRunning ? `Waits for the other ${p.name} conversation to finish; one runs in a project at a time, so two never edit the same files.` : ""
+}
 
 // The newest reply that ran on a model, for "your next message uses another model".
 export const lastModelRun = (t: Thread) => [...t.items].reverse().find((r) => r.finishedAt && r.model)

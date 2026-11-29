@@ -56,7 +56,7 @@ export class Desk {
     this.pump()
   }
 
-  send({ text, model, thread }) {
+  send({ text, model, thread, project }) {
     const body = String(text || "").trim()
     if (!body) return { ok: false, message: "Type a message first." }
     if (body.length > 20000) return { ok: false, message: "That message is over 20,000 characters." }
@@ -71,10 +71,15 @@ export class Desk {
         return { ok: true, id: running.id, thread, steered: true, message: "Sent to the working reply: it reads this after its current step." }
       }
     }
+    // A conversation keeps the project it started in; a new one takes the project picked for it (or none).
+    const where = thread ? (this.store.thread(thread)[0].project || "") : String(project || "")
+    const proj = this.project(where)
+    if (where && !proj) return { ok: false, message: "That project is not in projects.json any more." }
+    if (proj?.missing) return { ok: false, message: `The folder for ${proj.name} was not found: ${proj.path}` }
     const id = randomBytes(6).toString("hex")
     const threadId = thread || randomUUID()
     if (this.store.state.archived[threadId]) { delete this.store.state.archived[threadId] }
-    this.store.add({ id, thread: threadId, text: body, model: pick, provider: this.models[pick].provider, at: now(), status: "queued" })
+    this.store.add({ id, thread: threadId, text: body, model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(where ? { project: where } : {}) })
     this.pump()
     return { ok: true, id, thread: threadId }
   }
@@ -149,13 +154,36 @@ export class Desk {
   }
 
   // Start the oldest queued messages while slots are free, one per conversation.
+  project(id) { return id ? (this.config.projects || []).find((p) => p.id === id) : undefined }
+
+  // The folder a message runs in: its project's, else the desk's working folder.
+  cwd(r) { return this.project(r.project)?.path || this.config.workdir }
+
+  // The desk's rules, plus which project this conversation is for and what to read before changing anything.
+  systemPrompt(r) {
+    const p = this.project(r.project)
+    if (!p) return this.config.systemPrompt
+    const lines = [`This conversation is for the project "${p.name}" in ${p.path}. Work only on this project: do not change, stage, commit or mention another project's files.`]
+    if (p.read.length) lines.push(`Before changing anything, read these files (skip any you have already read in this conversation):\n${p.read.map((f) => `- ${f}`).join("\n")}`)
+    if (p.notes) lines.push(p.notes)
+    return `${this.config.systemPrompt}\n\n${lines.join("\n")}`
+  }
+
+  // Start the oldest queued messages while slots are free: one per conversation, and no more per project than its
+  // maxRunning (1 unless set), so two conversations never edit the same repo at once.
   pump() {
-    const busy = new Set(this.store.requests.filter((r) => r.status === "running").map((r) => r.thread))
+    const running = this.store.requests.filter((r) => r.status === "running")
+    const busy = new Set(running.map((r) => r.thread))
+    const inProject = new Map()
+    for (const r of running) if (r.project) inProject.set(r.project, (inProject.get(r.project) || 0) + 1)
     for (const r of this.store.requests) {
       if (this.jobs.size >= this.config.maxParallel) break
       if (r.status !== "queued" || busy.has(r.thread)) continue
+      const p = this.project(r.project)
+      if (p && (inProject.get(p.id) || 0) >= p.maxRunning) continue
       // A queued message waits behind any earlier message of its conversation that is still queued.
       busy.add(r.thread)
+      if (p) inProject.set(p.id, (inProject.get(p.id) || 0) + 1)
       this.start(r)
     }
     this.onChange()
@@ -185,7 +213,7 @@ export class Desk {
       text = `Earlier in this conversation, answered by another model. Treat it as context you already know; do not redo that work.\n\n${story}\n\n---\n\nThe user's new message:\n${r.text}`
     }
     // Codex has no flag for extra instructions, so a new Codex session reads the desk's rules ahead of the message.
-    if (this.providerOf(r) === "openai" && !mine.length) text = `${this.config.systemPrompt}\n\n---\n\n${text}`
+    if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}\n\n---\n\n${text}`
     return text
   }
 
@@ -213,10 +241,11 @@ export class Desk {
     // back, which tells the desk the run has read it (and puts it in the transcript where it landed).
     const args = ["-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages",
       "--verbose", "--include-partial-messages",
-      "--permission-mode", this.config.permissionMode, "--append-system-prompt", this.config.systemPrompt]
+      "--permission-mode", this.config.permissionMode, "--append-system-prompt", this.systemPrompt(r)]
     if (this.config.effort) args.push("--effort", this.config.effort)
     // Rules added from the page for "this desk's runs only" (permissions.mjs).
     if (existsSync(deskSettingsFile(this.config))) args.push("--settings", deskSettingsFile(this.config))
+    for (const dir of this.project(r.project)?.addDirs || []) args.push("--add-dir", dir)
     args.push(...(resume ? ["--resume", r.thread] : ["--session-id", r.thread]), ...this.config.extraArgs)
     return args
   }
@@ -229,7 +258,7 @@ export class Desk {
     try {
       const [program, ...lead] = resolveCommand(binary)
       child = spawn(program, [...lead, ...this.args(r)], {
-        cwd: this.config.workdir, detached: true, windowsHide: true, stdio: ["pipe", out, err],
+        cwd: this.cwd(r), detached: true, windowsHide: true, stdio: ["pipe", out, err],
         env: childEnv({ DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread }),
       })
     } catch (e) {
@@ -366,6 +395,7 @@ export class Desk {
       generatedAt: now(), requests, titles: s.titles, archived: s.archived, models: labels, providers,
       chosenModel: this.chosenModel(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode,
+      projects: (this.config.projects || []).map(({ id, name, path, maxRunning, missing }) => ({ id, name, path, maxRunning, missing })),
     }
   }
 

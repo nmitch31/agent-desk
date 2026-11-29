@@ -6,19 +6,21 @@ import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { type State, type Thread } from "@/shared/desk"
 import { archive, saveModel } from "@/shared/actions"
-import { lastModelRun, modelName, modelOptions } from "./lib"
+import { lastModelRun, modelName, modelOptions, projectName, projectOptions } from "./lib"
 import { PermissionPanel } from "./Permission"
 import Select10 from "./ui/select-10"
 import Textarea14 from "./ui/textarea-14"
 import Tooltip8 from "./ui/tooltip-8"
 
-export function Composer({ t, state, text, setText, model, setModel, flash, boxRef, onSend, sending, onArchived }: {
+export function Composer({ t, state, text, setText, model, setModel, project, setProject, flash, boxRef, onSend, sending, onArchived }: {
   t: Thread | null
   state: State
   text: string
   setText: (v: string) => void
   model: string
   setModel: (v: string) => void
+  project: string
+  setProject: (v: string) => void
   flash: string | null
   boxRef: RefObject<HTMLTextAreaElement | null>
   onSend: () => void
@@ -50,6 +52,7 @@ export function Composer({ t, state, text, setText, model, setModel, flash, boxR
         <label htmlFor="desk-text" className={steer ? "font-medium text-sky-700 dark:text-sky-300" : "text-muted-foreground"}>
           {steer ? "Add to the working reply: it reads this after its current step" : t ? "Follow up in this conversation" : "New conversation"}
         </label>
+        {t?.project && <span className="rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-violet-800 dark:text-violet-200">{projectName(state.projects, t.project) || t.project}</span>}
         {modelNote && <span className="text-amber-700 dark:text-amber-400">{modelNote}</span>}
       </div>
       <div className="relative">
@@ -70,6 +73,10 @@ export function Composer({ t, state, text, setText, model, setModel, flash, boxR
       </div>
       {perm.open && <PermissionPanel key={perm.n} state={state} seed={perm.seed} />}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+        {!t && state.projects.length > 0 && (
+          <Select10 label="Project" value={project || "none"} onValueChange={(v) => setProject(v === "none" ? "" : v)}
+            groups={projectOptions(state.projects)} title="The folder this conversation runs in. Its follow-ups stay in the same project." />
+        )}
         <Select10 label="Model" value={model} onValueChange={(v) => { setModel(v); void saveModel(v) }}
           groups={modelOptions(state.models, state.providers)} title="Saved on the server, so every browser sends the same model. You can change it between messages of one conversation." />
         <Button type="button" variant="outline" size="xs" className="gap-1 rounded-full" aria-expanded={perm.open} aria-controls="desk-perm-panel"

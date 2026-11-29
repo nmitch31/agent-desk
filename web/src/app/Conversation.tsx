@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { fmtTok, useDetails, type State, type Thread } from "@/shared/desk"
 import { saveTitle } from "@/shared/actions"
-import { allLinks, ctxTone, runTime, sumOf } from "./lib"
+import { allLinks, ctxTone, projectWait, runTime, sumOf } from "./lib"
 import { LinksButton } from "./Links"
 import { MessageItem } from "./Message"
 import { WorkdirContext } from "./lib"
@@ -94,10 +94,10 @@ export function Conversation({ t, state, now, composer, onBack }: {
                 <span className="text-muted-foreground">{start} earlier hidden</span>
               </div>
             )}
-            <WorkdirContext.Provider value={state.workdir}>
+            <WorkdirContext.Provider value={state.projects.find((p) => p.id === t.project)?.path || state.workdir}>
               {shown.map((r, i) => (
                 <MessageItem key={r.id} t={t} r={r} d={details[r.id]} now={now} timeoutSeconds={state.timeoutSeconds}
-                  slots={state.maxParallel} index={start + i} latest={start + i === t.items.length - 1} />
+                  slots={state.maxParallel} index={start + i} latest={start + i === t.items.length - 1} wait={projectWait(state, t)} />
               ))}
             </WorkdirContext.Provider>
           </div>

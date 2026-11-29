@@ -45,7 +45,10 @@ export interface Request {
   lastStep?: Step | null
   stopRequested?: boolean
   steers?: { text: string; at: string }[] // messages sent into the run while it worked
+  project?: string // id of the project the conversation belongs to
 }
+
+export interface Project { id: string; name: string; path: string; maxRunning: number; missing?: boolean }
 
 // stepFrom is the index of steps[0] in the run's whole transcript.
 export interface Detail extends Request { steps?: Step[]; stepFrom?: number; stepCount?: number; draft?: string; stderr?: string }
@@ -78,6 +81,7 @@ export interface State {
   maxParallel: number
   workdir: string
   permissionMode: string
+  projects: Project[]
 }
 
 export interface Usage { tokens: number; output: number; cost: number; ms: number; model: string; ctx: number; window: number; pct: number | null }
@@ -95,6 +99,7 @@ export interface Thread {
   refused: number
   usage: Usage
   when: string
+  project: string // "" when the conversation has none
 }
 
 const ACTIVE = new Set<Status>(["queued", "running"])
@@ -131,6 +136,7 @@ export function group(state: State): Thread[] {
       refused: finished?.refused?.length || 0,
       usage: threadUsage(items),
       when: last.finishedAt || last.startedAt || last.at,
+      project: items[0].project || "",
     }
   }).sort((a, b) => String(b.when).localeCompare(String(a.when)))
 }
@@ -274,7 +280,9 @@ export function useDetails(thread: Thread | undefined, recent = 40) {
 }
 
 export type Filter = "all" | "active" | "needs" | "archived"
-export function filterThreads(threads: Thread[], filter: Filter): Thread[] {
+// project: "all", "none" (conversations without one) or a project id.
+export function filterThreads(threads: Thread[], filter: Filter, project = "all"): Thread[] {
+  if (project !== "all") threads = threads.filter((t) => t.project === (project === "none" ? "" : project))
   if (filter === "archived") return threads.filter((t) => t.archived)
   const open = threads.filter((t) => !t.archived)
   if (filter === "active") return open.filter((t) => t.active)

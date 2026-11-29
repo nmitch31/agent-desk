@@ -4,6 +4,7 @@
 // input closes. The first message steers it: "sleep" keeps it running until killed, "fail" ends with an error result,
 // "die" exits with no result, and "steer" waits for a second message and answers both.
 import { readFileSync } from "node:fs"
+import { basename } from "node:path"
 import { createInterface } from "node:readline"
 
 const args = process.argv.slice(2)
@@ -15,7 +16,9 @@ const out = (e) => process.stdout.write(`${JSON.stringify({ session_id: session,
 const resumed = args.includes("--resume") ? "resumed" : "new"
 
 function finish(prompt, answer) {
-  const text = prompt.includes("fail") ? "It broke." : `Done (${resumed}): ${answer}\n\nSee https://example.com/pr/1.\n\n## What you need to do\n- Approve the PR\n- Sign in to the dashboard`
+  const system = flag("--append-system-prompt") || ""
+  const where = `ran in ${basename(process.cwd())}; ${system.includes("This conversation is for the project") ? `told about ${/project "([^"]+)"/.exec(system)[1]}` : "no project"}`
+  const text = prompt.includes("fail") ? "It broke." : `Done (${resumed}): ${answer}\n\nSee https://example.com/pr/1.\n\n${where}\n\n## What you need to do\n- Approve the PR\n- Sign in to the dashboard`
   out({ type: "result", subtype: "success", is_error: prompt.includes("fail"), result: text, num_turns: 2, duration_ms: 1500,
     total_cost_usd: 0.05, usage: { input_tokens: 200, output_tokens: 40 }, modelUsage: { [model]: { contextWindow: 200000 } },
     permission_denials: prompt.includes("refuse") ? [{ tool_name: "Bash", tool_input: { command: "rm -rf x" } }] : [] })

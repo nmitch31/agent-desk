@@ -36,6 +36,9 @@ const typingIn = (el: Element | null) => {
 // conversations; "New" has its own draft.
 const draftKey = (id: string | null) => `desk-draft:${id || "new"}`
 function loadDraft(id: string | null) { try { return localStorage.getItem(draftKey(id)) || "" } catch { return "" } }
+function remembered(key: string, fallback: string) { try { return localStorage.getItem(key) ?? fallback } catch { return fallback } }
+function remember(key: string, value: string) { try { localStorage.setItem(key, value) } catch { /* private window */ } }
+
 function saveDraft(id: string | null, text: string) {
   try { if (text.trim()) localStorage.setItem(draftKey(id), text); else localStorage.removeItem(draftKey(id)) } catch { /* private window */ }
 }
@@ -47,9 +50,13 @@ export default function App() {
   const { state, threads, error } = useDesk()
   const { unread, markSeen } = useSeen()
   const [filter, setFilter] = useState<Filter>("all")
+  const [projectView, setProjectViewState] = useState(() => remembered("desk-project-view", "all"))
+  const setProjectView = (v: string) => { setProjectViewState(v); remember("desk-project-view", v) }
+  const [newProject, setNewProjectState] = useState(() => remembered("desk-project-new", ""))
+  const setNewProject = (v: string) => { setNewProjectState(v); remember("desk-project-new", v) }
   const [listOpen, setListOpen] = usePanel("list")
   const [pane, setPane] = useState<"list" | "convo">(() => (location.hash.slice(1) ? "convo" : "list"))
-  const shown = useMemo(() => filterThreads(threads, filter), [threads, filter])
+  const shown = useMemo(() => filterThreads(threads, filter, projectView), [threads, filter, projectView])
   const sound = useFinishPop(threads, !!state)
 
   const [text, setTextState] = useState(() => loadDraft(current))
@@ -144,13 +151,15 @@ export default function App() {
   }
 
   const model = modelPick ?? state.chosenModel
+  // A new conversation starts in the project picked for it; with the list filtered to one project, that one.
+  const project = state.projects.some((p) => p.id === newProject) ? newProject : ""
   const send = async () => {
     const body = text.trim()
     if (!body || sending) return
     const sentFrom = current
     setSending(true)
     try {
-      const res = await sendMessage(body, model, t ? t.id : null)
+      const res = await sendMessage(body, model, t ? t.id : null, project)
       if (!res?.ok) return
       saveDraft(sentFrom, "")
       setTextState("")
@@ -159,7 +168,7 @@ export default function App() {
     } finally { setSending(false) }
   }
   const composer = (
-    <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={setModelPick}
+    <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={setModelPick} project={project} setProject={setNewProject}
       flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} />
   )
   const startNew = () => { select(null); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
@@ -174,7 +183,8 @@ export default function App() {
             {/* Folded on a wide screen it is a strip; a phone always shows the whole list (one pane at a time). */}
             <div className={cn("min-h-0 flex-1 flex-col", listOpen ? "flex" : "flex md:hidden")}>
               <ThreadList threads={threads} shown={shown} filter={filter} onFilter={setFilter} current={current}
-                onSelect={select} onNew={startNew} now={now} unread={unread} onFold={() => setListOpen(false)} />
+                onSelect={select} onNew={startNew} now={now} unread={unread} onFold={() => setListOpen(false)}
+                projects={state.projects} project={projectView} onProject={(v) => { setProjectView(v); if (v !== "all" && v !== "none") setNewProject(v) }} />
             </div>
             {!listOpen && (
               <FoldedStrip side="left" label="Conversations" onOpen={() => setListOpen(true)} className="hidden md:flex">
@@ -249,7 +259,7 @@ function Intro({ state, onIdea, composer, onBack }: { state: State; onIdea: (ide
           <span className="mx-auto mb-4 flex size-10 items-center justify-center rounded-xl bg-foreground text-background"><Sparkles className="size-5" /></span>
           <h2 className="text-lg font-semibold tracking-tight">What should get done?</h2>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            Each message runs as a Claude Code session (or a Codex one, if you pick an OpenAI model) in <code className="font-mono text-[12.5px]">{state.workdir}</code>.
+            Each message runs as a Claude Code session (or a Codex one, if you pick an OpenAI model) in {state.projects.length > 0 ? <>the folder of the project you pick below, or without one in </> : null}<code className="font-mono text-[12.5px]">{state.workdir}</code>.
             Close this page whenever you like; it keeps working, and follow-ups in a conversation remember what came before.
           </p>
           <div className="mt-6 grid gap-2 text-left sm:grid-cols-2">

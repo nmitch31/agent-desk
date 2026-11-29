@@ -14,8 +14,8 @@ import Button9 from "./ui/button-9"
 import Collapsible1 from "./ui/collapsible-1"
 import { LabeledProgressIndicator } from "./ui/labeled-progress-indicator"
 
-export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest }: {
-  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; index: number; latest: boolean
+export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest, wait = "" }: {
+  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; index: number; latest: boolean; wait?: string
 }) {
   return (
     <article data-msg={index} className="relative scroll-mt-4">
@@ -23,7 +23,7 @@ export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest
         <div className="mb-1 text-xs text-muted-foreground">You · {local(r.at)}</div>
         <div className="w-fit max-w-full rounded-2xl rounded-tl-sm bg-muted px-3.5 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{r.text}</div>
       </Rail>
-      <Reply t={t} r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} slots={slots} latest={latest} />
+      <Reply t={t} r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} slots={slots} latest={latest} wait={wait} />
     </article>
   )
 }
@@ -63,8 +63,8 @@ function StopButton({ r }: { r: Request }) {
   )
 }
 
-function Reply({ t, r, d, now, timeoutSeconds, slots, latest }: {
-  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; latest: boolean
+function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait }: {
+  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; latest: boolean; wait: string
 }) {
   const result = d?.result || r.result || ""
   // The list row carries only the first 600 characters; until the full reply arrives, say so.
@@ -72,7 +72,7 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest }: {
   const [full, setFull] = useState(false)
   const clamp = !latest && r.status === "done" && result.length > 1800 && !full
   let body: ReactNode = null
-  if (r.status === "queued") body = <p className="flex items-center gap-2 text-sm text-muted-foreground"><Clock className="size-4" />{queuedWhy(t, r, slots)}</p>
+  if (r.status === "queued") body = <p className="flex items-center gap-2 text-sm text-muted-foreground"><Clock className="size-4" />{queuedWhy(t, r, slots, wait)}</p>
   else if (r.status === "running") body = <Live r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} />
   else if (r.status === "cancelled") body = <p className="text-sm text-muted-foreground">Cancelled before it started.</p>
   else if (result) body = r.status === "done"

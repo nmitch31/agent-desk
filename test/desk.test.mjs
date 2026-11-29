@@ -66,8 +66,14 @@ describe("desk end to end with a fake claude", () => {
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), "desk-"))
     process.env.CODEX_HOME = join(dir, "codex-home") // the fake codex writes its session files here
+    mkdirSync(join(dir, "alpha"))
+    writeFileSync(join(dir, "projects.json"), JSON.stringify([
+      { id: "alpha", name: "Alpha", path: join(dir, "alpha"), read: [join(dir, "alpha", "NOTES.md")] },
+      { id: "ghost", name: "Ghost", path: join(dir, "not-there") },
+    ]))
     const config = loadConfig({ DESK_DATA: dir, DESK_CLAUDE: FAKE, DESK_WORKDIR: dir, DESK_MAX_PARALLEL: "2", DESK_PORT: "1",
-      DESK_CODEX: FAKE_CODEX, CODEX_HOME: join(dir, "codex-home"), DESK_OPENAI_MODELS: "gpt-test=GPT Test", DESK_CLAUDE_HOME: join(dir, "claude-home") })
+      DESK_CODEX: FAKE_CODEX, CODEX_HOME: join(dir, "codex-home"), DESK_OPENAI_MODELS: "gpt-test=GPT Test", DESK_CLAUDE_HOME: join(dir, "claude-home"),
+      DESK_PROJECTS: join(dir, "projects.json") })
     const made = createDesk(config, { confirm: async (message) => { asked.push(message); return answer } })
     server = made.server
     desk = made.desk
@@ -161,6 +167,35 @@ describe("desk end to end with a fake claude", () => {
     assert.match(d.result, /Done \(new\): steer me \+ change of plan/)
     assert.deepEqual(d.steps.at(-1), { user: "change of plan" })
     assert.equal(d.steers[0].text, "change of plan")
+  })
+
+  it("runs a project's conversations in its folder, one at a time, and keeps follow-ups in that project", async () => {
+    const s0 = await state()
+    assert.deepEqual(s0.projects.map((p) => [p.id, p.maxRunning, p.missing]), [["alpha", 1, false], ["ghost", 1, true]])
+    const ghost = await (await post("/api/send", { text: "hello", project: "ghost" })).json()
+    assert.equal(ghost.ok, false)
+    assert.match(ghost.message, /was not found/)
+
+    const a = await (await post("/api/send", { text: "sleep in alpha", model: "opus", project: "alpha" })).json()
+    await until((s) => s.requests.find((r) => r.id === a.id)?.status === "running")
+    // A second Alpha conversation waits for the first, though a run slot is free; a message without a project runs.
+    const b = await (await post("/api/send", { text: "second alpha task", model: "opus", project: "alpha" })).json()
+    const c = await (await post("/api/send", { text: "no project task", model: "opus" })).json()
+    let s = await until((s) => s.requests.find((r) => r.id === c.id)?.status === "done")
+    assert.equal(s.requests.find((r) => r.id === b.id).status, "queued")
+    assert.match(s.requests.find((r) => r.id === c.id).result, /ran in desk-\w+; no project/)
+
+    await post("/api/stop", { id: a.id })
+    s = await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
+    const rb = s.requests.find((r) => r.id === b.id)
+    assert.equal(rb.project, "alpha")
+    const full = await (await fetch(`${base}/api/request/${b.id}`)).json()
+    assert.match(full.result, /ran in alpha; told about Alpha/)
+
+    // A follow-up stays in the conversation's project, whatever project it names.
+    const f = await (await post("/api/send", { text: "follow up", model: "opus", thread: b.thread, project: "ghost" })).json()
+    s = await until((s) => s.requests.find((r) => r.id === f.id)?.status === "done")
+    assert.equal(s.requests.find((r) => r.id === f.id).project, "alpha")
   })
 
   it("lists a subagent's own steps under the Agent step that started it", async () => {
