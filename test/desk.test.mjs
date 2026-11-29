@@ -163,6 +163,17 @@ describe("desk end to end with a fake claude", () => {
     assert.equal(d.steers[0].text, "change of plan")
   })
 
+  it("lists a subagent's own steps under the Agent step that started it", async () => {
+    const a = await (await post("/api/send", { text: "use a subagent", model: "opus" })).json()
+    await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
+    const d = await (await fetch(`${base}/api/request/${a.id}`)).json()
+    const agent = d.steps.find((x) => x.tool === "Agent")
+    assert.deepEqual([agent.detail, agent.input.prompt, agent.input.agent, agent.out], ["Look around", "Find the config", "Explore", "It is in app.json"])
+    assert.deepEqual(agent.sub, [{ say: "Searching for it." }, { tool: "Grep", detail: "config", id: "g1", input: { json: '{"pattern":"config"}' }, out: "app.json" }])
+    assert.equal(d.steps.filter((x) => x.tool === "Grep").length, 0) // not repeated at the top level
+    assert.equal(d.subagents, 1)
+  })
+
   it("offers OpenAI models, runs one through codex, and hands the conversation over on a switch", async () => {
     let s = await state()
     assert.equal(s.models["gpt-test"], "GPT Test")

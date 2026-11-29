@@ -46,6 +46,7 @@ export function ruleFor(tool, input) {
 const SAY_KEEP = 20000 // characters of each message the agent writes between steps
 const OUT_KEEP = 6000 // characters of a tool's output
 const ARG_KEEP = 8000 // characters of each field of a tool's input (a command, an edit's old and new text)
+const SUB_KEEP = 400 // steps kept for one subagent
 
 function clip(value, limit) {
   const text = String(value ?? "")
@@ -60,6 +61,7 @@ function toolInput(name, input) {
   if (name === "Edit") return { file_path: data.file_path, old_string: clip(data.old_string, ARG_KEEP), new_string: clip(data.new_string, ARG_KEEP), replace_all: !!data.replace_all }
   if (name === "MultiEdit") return { file_path: data.file_path, edits: (Array.isArray(data.edits) ? data.edits : []).slice(0, 20).map((e) => ({ old_string: clip(e?.old_string, ARG_KEEP), new_string: clip(e?.new_string, ARG_KEEP) })) }
   if (name === "Write") return { file_path: data.file_path, content: clip(data.content, ARG_KEEP) }
+  if ((name === "Agent" || name === "Task") && data.prompt) return { prompt: clip(data.prompt, ARG_KEEP), agent: data.subagent_type || undefined }
   const json = JSON.stringify(data)
   return json && json !== "{}" ? { json: clip(json, 2000) } : undefined
 }
@@ -88,7 +90,8 @@ export class Progress {
     this.messages = new Map() // message id -> [tokens held, output tokens]; a message streams as several events
     this.final = null
     this.codex = null // set by the first Codex event: { said, error, done, items, tokens, output }
-    this.toolAt = new Map() // tool_use id -> index in steps, so its output lands on its step
+    this.toolAt = new Map() // Codex item id -> index in steps, so its output lands on its step
+    this.byId = new Map() // Claude tool_use id -> its step (main or subagent), for its output and a subagent's steps
     this.results = [] // one per turn: a message sent into a running reply can start another turn in the same run
     this.echoes = 0 // user messages the run has read (--replay-user-messages), the first one included
     this.resultAfterEcho = false // the newest event of note is a result, not a message still being answered
@@ -124,21 +127,26 @@ export class Progress {
           else if (name === "Agent" || name === "Task") this.subagents++
         }
       }
-      // Subagents' own steps stay out of the transcript (they are counted); the main agent's are kept in full.
-      if (!event.parent_tool_use_id) {
+      // The main agent's steps go in the transcript; a subagent's go under the Agent step that started it (sub).
+      const list = this.listFor(event.parent_tool_use_id)
+      if (list) {
         for (const item of message.content || []) {
           if (!item || typeof item !== "object") continue
           if (item.type === "tool_use") {
             const name = String(item.name || "tool")
-            if (item.id) this.toolAt.set(item.id, this.steps.length)
-            this.steps.push({ tool: name, detail: toolDetail(item.input), id: item.id, input: toolInput(name, item.input) })
+            const step = { tool: name, detail: toolDetail(item.input), id: item.id, input: toolInput(name, item.input) }
+            if (item.id) this.byId.set(item.id, step)
+            list.push(step)
           } else if (item.type === "text" && String(item.text || "").trim()) {
-            this.steps.push({ say: clip(String(item.text).trim(), SAY_KEEP) })
-            this.draft = "" // the text being written is now a finished step; don't show it twice
+            list.push({ say: clip(String(item.text).trim(), SAY_KEEP) })
+            if (!event.parent_tool_use_id) this.draft = "" // the text being written is now a finished step; don't show it twice
           }
         }
       }
-    } else if (kind === "user" && !event.parent_tool_use_id) {
+    } else if (kind === "user" && event.parent_tool_use_id) {
+      // Inside a subagent: only its tool results matter (its opening message is the Agent step's prompt).
+      this.attachResults(event.message?.content)
+    } else if (kind === "user") {
       const content = event.message?.content
       if (typeof content === "string" || event.isReplay) {
         // A message from the person: the first is the request itself, later ones were sent into the running reply.
@@ -146,14 +154,7 @@ export class Progress {
         this.resultAfterEcho = false
         const text = typeof content === "string" ? content : resultText(content)
         if (this.echoes > 1 && text.trim()) this.steps.push({ user: clip(text.trim(), SAY_KEEP) })
-      } else if (Array.isArray(content)) {
-        for (const c of content) {
-          if (c?.type !== "tool_result" || !this.toolAt.has(c.tool_use_id)) continue
-          const step = this.steps[this.toolAt.get(c.tool_use_id)]
-          step.out = clip(resultText(c.content), OUT_KEEP)
-          if (c.is_error) step.err = true
-        }
-      }
+      } else this.attachResults(content)
     } else if (kind === "result") {
       this.results.push(event)
       this.resultAfterEcho = true
@@ -176,6 +177,26 @@ export class Progress {
       // This run's own totals (modelUsage is cumulative for the session; usage is per turn).
       const used = all.filter((e) => e.usage)
       if (used.length) this.final = [used.reduce((a, e) => a + sumTokens(e.usage), 0), used.reduce((a, e) => a + (Number(e.usage.output_tokens) || 0), 0)]
+    }
+  }
+
+  // Where a step goes: the transcript itself, or the sub-list of the Agent step a subagent event belongs to (null when
+  // that step is unknown, or its list is full).
+  listFor(parent) {
+    if (!parent) return this.steps
+    const owner = this.byId.get(parent)
+    if (!owner) return null
+    owner.sub ||= []
+    return owner.sub.length < SUB_KEEP ? owner.sub : null
+  }
+
+  attachResults(content) {
+    if (!Array.isArray(content)) return
+    for (const c of content) {
+      const step = c?.type === "tool_result" ? this.byId.get(c.tool_use_id) : null
+      if (!step) continue
+      step.out = clip(resultText(c.content), OUT_KEEP)
+      if (c.is_error) step.err = true
     }
   }
 

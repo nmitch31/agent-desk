@@ -30,6 +30,14 @@ function run(prompt) {
   out({ type: "assistant", message: { id: "m1", model, usage: { input_tokens: 100, cache_read_input_tokens: 900, output_tokens: 20 },
     content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls", description: "List files" } }] } })
   out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "a.txt\nb.txt" }] } })
+  if (prompt.includes("subagent")) {
+    out({ type: "assistant", message: { id: "m2", model, content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "Look around", prompt: "Find the config", subagent_type: "Explore" } }] } })
+    out({ type: "user", parent_tool_use_id: "a1", message: { role: "user", content: "Find the config" } })
+    out({ type: "assistant", parent_tool_use_id: "a1", message: { id: "s1", model, content: [{ type: "text", text: "Searching for it." }] } })
+    out({ type: "assistant", parent_tool_use_id: "a1", message: { id: "s1", model, content: [{ type: "tool_use", id: "g1", name: "Grep", input: { pattern: "config" } }] } })
+    out({ type: "user", parent_tool_use_id: "a1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "g1", content: "app.json" }] } })
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "a1", content: [{ type: "text", text: "It is in app.json" }] }] } })
+  }
   if (prompt.includes("die")) process.exit(3)
   if (prompt.includes("sleep")) return setInterval(() => {}, 1000)
   if (prompt.includes("steer")) { waiting = (added) => finish(prompt, `${prompt.trim()} + ${added}`); return }

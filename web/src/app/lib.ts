@@ -10,6 +10,7 @@ export function relPath(text: string | undefined, workdir: string): string {
   const norm = (p: string) => p.split("\\").join("/")
   const base = norm(workdir).replace(/\/+$/, "")
   const t = norm(text)
+  if (t.replace(/\/+$/, "").toLowerCase() === base.toLowerCase()) return "."
   const at = t.toLowerCase().indexOf(base.toLowerCase() + "/")
   return at < 0 ? text : t.slice(0, at) + t.slice(at + base.length + 1)
 }

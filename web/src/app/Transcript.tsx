@@ -10,9 +10,11 @@ import { Markdown } from "./parts"
 
 const OPEN_BY_DEFAULT = new Set(["Bash", "Edit", "MultiEdit", "Write"])
 const EDITS = new Set(["Edit", "MultiEdit", "Write"])
+const AGENTS = new Set(["Agent", "Task"])
 const OUT_LINES = 8 // lines of a tool's output shown before "Show all"
 
 export function Transcript({ steps, from = 0, live = false }: { steps: Step[]; from?: number; live?: boolean }) {
+  // A subagent's steps appear under its Agent step; several can run at once, so each one still working shows as running.
   // The newest tool call without output is the one running now.
   let runningAt = -1
   if (live) for (let i = steps.length - 1; i >= 0; i--) if (steps[i].tool) { runningAt = i; break }
@@ -22,7 +24,7 @@ export function Transcript({ steps, from = 0, live = false }: { steps: Step[]; f
       {steps.map((s, i) => (
         <li key={from + i} className="min-w-0">
           {s.user ? <Added text={s.user} />
-            : s.tool ? <ToolCall s={s} running={i === runningAt && s.out === undefined} />
+            : s.tool ? <ToolCall s={s} live={live} running={live && s.out === undefined && (i === runningAt || AGENTS.has(s.tool))} />
               : s.say ? <Said text={s.say} /> : null}
         </li>
       ))}
@@ -51,11 +53,11 @@ function Added({ text }: { text: string }) {
   )
 }
 
-function ToolCall({ s, running }: { s: Step; running: boolean }) {
+function ToolCall({ s, running, live }: { s: Step; running: boolean; live: boolean }) {
   const tool = s.tool || "tool"
   const workdir = useContext(WorkdirContext)
-  const [open, setOpen] = useState(OPEN_BY_DEFAULT.has(tool))
-  const body = toolBody(s)
+  const [open, setOpen] = useState(OPEN_BY_DEFAULT.has(tool) || AGENTS.has(tool))
+  const body = AGENTS.has(tool) ? <Subagent s={s} live={live && s.out === undefined} /> : toolBody(s)
   // An edit's diff says it all; its "file updated" result is shown only when it failed, as in the terminal.
   const out = EDITS.has(tool) && !s.err ? undefined : s.out
   const expandable = !!body || out !== undefined
@@ -72,9 +74,47 @@ function ToolCall({ s, running }: { s: Step; running: boolean }) {
       {open && expandable && (
         <div className="mt-1 ml-[18px] flex min-w-0 flex-col gap-1.5">
           {body}
-          {out !== undefined && <Output text={out} err={!!s.err} />}
+          {out !== undefined && (AGENTS.has(tool) && !s.err ? <Report text={out} /> : <Output text={out} err={!!s.err} />)}
         </div>
       )}
+    </div>
+  )
+}
+
+// A subagent: the instructions it was given (folded), then its own steps as a nested transcript.
+function Subagent({ s, live }: { s: Step; live: boolean }) {
+  const [brief, setBrief] = useState(false)
+  const [steps, setSteps] = useState(true)
+  const sub = s.sub || []
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {s.input?.prompt && (
+        <div>
+          <button type="button" onClick={() => setBrief(!brief)} className="text-[11px] font-medium text-sky-700 hover:underline dark:text-sky-300">
+            {brief ? "Hide" : "Show"} the instructions it was given{s.input.agent ? ` (${s.input.agent})` : ""}
+          </button>
+          {brief && <Block className="mt-1 text-muted-foreground">{s.input.prompt}</Block>}
+        </div>
+      )}
+      {sub.length > 0 && (
+        <div className="min-w-0 border-l-2 border-violet-500/40 pl-3">
+          <button type="button" onClick={() => setSteps(!steps)} className="mb-1.5 text-[11px] font-medium text-violet-700 hover:underline dark:text-violet-300">
+            {steps ? "Hide" : "Show"} the subagent's {sub.length} step{sub.length === 1 ? "" : "s"}
+          </button>
+          {steps && <Transcript steps={sub} live={live} />}
+        </div>
+      )}
+      {live && !sub.length && <p className="text-muted-foreground italic">The subagent is starting…</p>}
+    </div>
+  )
+}
+
+// A subagent's final report, as the Markdown it wrote.
+function Report({ text }: { text: string }) {
+  return (
+    <div className="rounded-md border-l-2 border-violet-500/40 bg-violet-500/5 px-2.5 py-1.5">
+      <div className="mb-1 text-[11px] font-medium text-violet-700 dark:text-violet-300">What it reported back</div>
+      <Markdown text={text} className="text-[13px]" />
     </div>
   )
 }

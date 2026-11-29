@@ -11,8 +11,10 @@ export type Status = "queued" | "running" | "done" | "failed" | "stopped" | "can
 export interface StepInput {
   command?: string; file_path?: string; old_string?: string; new_string?: string; replace_all?: boolean
   edits?: { old_string?: string; new_string?: string }[]; content?: string; json?: string
+  prompt?: string; agent?: string // a subagent's instructions and type
 }
-export interface Step { tool?: string; detail?: string; say?: string; user?: string; id?: string; input?: StepInput; out?: string; err?: boolean }
+// sub: a subagent's own steps, under the Agent step that started it.
+export interface Step { tool?: string; detail?: string; say?: string; user?: string; id?: string; input?: StepInput; out?: string; err?: boolean; sub?: Step[] }
 export interface Link { url: string; label: string }
 
 export interface Request {
