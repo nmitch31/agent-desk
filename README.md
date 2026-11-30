@@ -156,7 +156,7 @@ Nobody is at a terminal to approve prompts, so the permission mode decides what 
 `auto` lets a classifier approve safe actions and block risky ones, which is how I run it day to day.
 `bypassPermissions` allows everything; use it only on a machine and account you are comfortable handing over completely.
 
-The built-in instructions also tell every run that your message approves only the actions it names, and to ask before anything destructive, irreversible, or sent on your behalf.
+The built-in instructions also tell every run to work as carefully as in a terminal session (read the rules and memory that apply and check what was already done before changing anything, then plan), to ask and wait when a decision is genuinely yours, that your message approves only the actions it names, and to ask before anything destructive, irreversible, or sent on your behalf.
 
 #### Questions and live permission prompts
 
