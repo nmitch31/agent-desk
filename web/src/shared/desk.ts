@@ -91,7 +91,7 @@ export interface State {
   models: Record<string, string> // alias -> label, e.g. opus -> "Opus 5.5"
   providers: Record<string, "claude" | "openai"> // alias -> which CLI runs it
   chosenModel: string
-  style: "careful" | "handoff" // the page's With me / Hand off switch
+  style: "careful" | "handoff" // the page's Careful mode / Hand off mode switch
   permission: { confirm: "dialog" | "none" | "unavailable"; scopes: { id: string; label: string; path: string }[] }
   timeoutSeconds: number
   maxParallel: number

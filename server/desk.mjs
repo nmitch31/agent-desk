@@ -383,14 +383,14 @@ export class Desk {
     return this.models[m] ? m : "sonnet"
   }
 
-  // The page's "With me / Hand off" switch, shared by every browser. Each message keeps the mode it was sent in.
+  // The page's "Careful mode / Hand off mode" switch, shared by every browser. Each message keeps the mode it was sent in.
   handoff() { return this.store.state.style === "handoff" }
 
   setStyle(style) {
     if (style !== "careful" && style !== "handoff") return { ok: false, message: "Unknown mode." }
     this.store.state.style = style
     this.store.save()
-    return { ok: true, message: style === "handoff" ? "Hand off: new messages carry on without waiting for you, and list what needs you." : "With me: new messages check in with you when a decision is yours." }
+    return { ok: true, message: style === "handoff" ? "Hand off mode: new messages carry on without waiting for you, and list what needs you." : "Careful mode: new messages check in with you when a decision is yours." }
   }
 
   setModel(model) {

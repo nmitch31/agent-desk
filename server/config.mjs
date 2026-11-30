@@ -29,7 +29,7 @@ Ask before anything destructive, irreversible, or that publishes or sends someth
 Keep the reply short and lead with the outcome. Link to what you created or changed.
 If something only the user can do remains (a sign-in, a decision, an approval), end with a section headed "## What you need to do" that lists those concrete steps, one per bullet. Leave the section out when there is nothing.`
 
-// "Hand off" mode (the page's switch): the user is away, often on a phone, and may not answer for hours. Same care and
+// Hand off mode (the page's switch): the user is away, often on a phone, and may not answer for hours. Same care and
 // the same safety rules, but nothing waits for an answer: open decisions get the most cautious reasonable choice and are
 // listed, and anything that needs the user's yes is skipped and listed.
 export const HANDOFF_PROMPT = `You are running inside Agent Desk in hand-off mode: the user has handed this task off and is away, often reading on their phone, and may not answer for hours.

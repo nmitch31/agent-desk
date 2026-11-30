@@ -14,7 +14,7 @@ import Select10 from "./ui/select-10"
 import Textarea14 from "./ui/textarea-14"
 import Tooltip8 from "./ui/tooltip-8"
 
-// With me: it checks in when a decision is yours (question cards, live permission prompts). Hand off: it carries on without
+// Careful mode: it checks in when a decision is yours (question cards, live permission prompts). Hand off mode: it carries on without
 // waiting and lists what needs you, for when you are away. Saved on the server, so the phone and the computer share it.
 function ModeSwitch({ state }: { state: State }) {
   const [pending, setPending] = useState<"careful" | "handoff" | null>(null)
@@ -30,8 +30,8 @@ function ModeSwitch({ state }: { state: State }) {
   )
   return (
     <div role="radiogroup" aria-label="How it works with you" className="inline-flex items-center gap-0.5 rounded-full border bg-muted/60 p-0.5">
-      {opt("careful", "With me", "With me: it reads the rules first and asks you (question cards, live permission prompts) when a decision is yours")}
-      {opt("handoff", "Hand off", "Hand off: same care and safety rules, but it never waits for you; it makes the cautious choice, skips anything that needs your yes, and lists both at the end")}
+      {opt("careful", "Careful mode", "Careful mode: it reads the rules first and asks you (question cards, live permission prompts) when a decision is yours")}
+      {opt("handoff", "Hand off mode", "Hand off mode: same care and safety rules, but it never waits for you; it makes the cautious choice, skips anything that needs your yes, and lists both at the end")}
     </div>
   )
 }
