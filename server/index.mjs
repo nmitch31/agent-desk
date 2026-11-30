@@ -95,6 +95,8 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
   const actions = {
     "/api/send": (b) => desk.send(b),
     "/api/stop": (b) => desk.stop(String(b.id || "")),
+    "/api/review": (b) => desk.review(b),
+    "/api/overflow": (b) => desk.overflow(b),
     "/api/title": (b) => desk.setTitle(String(b.thread || ""), b.title),
     "/api/model": (b) => desk.setModel(String(b.model || "")),
     "/api/needs-done": (b) => desk.needsDone(String(b.id || "")),

@@ -96,7 +96,7 @@ export function Conversation({ t, state, now, composer, onBack }: {
             )}
             <WorkdirContext.Provider value={state.projects.find((p) => p.id === t.project)?.path || state.workdir}>
               {shown.map((r, i) => (
-                <MessageItem key={r.id} t={t} r={r} d={details[r.id]} now={now} timeoutSeconds={state.timeoutSeconds}
+                <MessageItem key={r.id} t={t} r={r} d={details[r.id]} now={now} timeoutSeconds={state.timeoutSeconds} codex={state.codex}
                   slots={state.maxParallel} index={start + i} latest={start + i === t.items.length - 1} wait={projectWait(state, t)} />
               ))}
             </WorkdirContext.Provider>

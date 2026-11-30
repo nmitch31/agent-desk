@@ -1,10 +1,10 @@
 // One message in the thread: what you asked, then the reply under it (live while it is being written).
 import { useState, type ReactNode } from "react"
-import { Clock, Square, X } from "lucide-react"
+import { Clock, Forward, MessagesSquare, Square, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { openPermission, stopRequest } from "@/shared/actions"
+import { askReview, openPermission, overflowToCodex, stopRequest } from "@/shared/actions"
 import { ago, duration, fmtTok, local, type Detail, type Request, type Thread } from "@/shared/desk"
 import { queuedWhy, shortTool, stepText } from "./lib"
 import { Transcript } from "./Transcript"
@@ -14,8 +14,8 @@ import Button9 from "./ui/button-9"
 import Collapsible1 from "./ui/collapsible-1"
 import { LabeledProgressIndicator } from "./ui/labeled-progress-indicator"
 
-export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest, wait = "" }: {
-  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; index: number; latest: boolean; wait?: string
+export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest, wait = "", codex = null }: {
+  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; index: number; latest: boolean; wait?: string; codex?: string | null
 }) {
   return (
     <article data-msg={index} className="relative scroll-mt-4">
@@ -23,7 +23,7 @@ export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest
         <div className="mb-1 text-xs text-muted-foreground">You · {local(r.at)}</div>
         <div className="w-fit max-w-full rounded-2xl rounded-tl-sm bg-muted px-3.5 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{r.text}</div>
       </Rail>
-      <Reply t={t} r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} slots={slots} latest={latest} wait={wait} />
+      <Reply t={t} r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} slots={slots} latest={latest} wait={wait} codex={codex} />
     </article>
   )
 }
@@ -63,8 +63,8 @@ function StopButton({ r }: { r: Request }) {
   )
 }
 
-function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait }: {
-  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; latest: boolean; wait: string
+function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex }: {
+  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; latest: boolean; wait: string; codex: string | null
 }) {
   const result = d?.result || r.result || ""
   // The list row carries only the first 600 characters; until the full reply arrives, say so.
@@ -102,6 +102,8 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait }: {
         <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <StatusBadge r={r} />
           <span className="font-medium text-foreground">{r.provider === "openai" ? "Codex" : "Claude"}</span>
+          {r.kind === "review" && <span className="rounded-full bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700 dark:text-violet-300">second opinion · read-only</span>}
+          {r.kind === "overflow" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">took over from Claude</span>}
           {r.startedAt && <span>started {local(r.startedAt)}</span>}
           {metaBits(r).length > 0 && <span className="text-muted-foreground/90">· {metaBits(r).join(" · ")}</span>}
           <StopButton r={r} />
@@ -128,6 +130,7 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait }: {
         {d?.stderr && r.status === "failed" && (
           <Collapsible1 className="mt-3" title="Error output" contentClassName="max-h-72 overflow-auto font-mono text-xs whitespace-pre-wrap text-red-700 dark:text-red-300">{d.stderr}</Collapsible1>
         )}
+        {latest && codex && <CodexActions t={t} r={r} />}
         {steps.length > 0 && r.status !== "running" && (
           <Collapsible1 className="mt-3" title={`How it got there: ${d?.stepCount ?? steps.length} step${(d?.stepCount ?? steps.length) === 1 ? "" : "s"}`} contentClassName="max-h-[36rem] overflow-auto py-3">
             <Transcript steps={steps} from={d?.stepFrom || 0} />
@@ -136,6 +139,36 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait }: {
       </div>
     </Rail>
   )
+}
+
+// Under the conversation's latest reply: ask Codex for a second opinion on a finished Claude reply, or let Codex take
+// over a message Claude's usage limit stopped (not in a workbench item: its turns wait for Claude and the item's Resume).
+function CodexActions({ t, r }: { t: Thread; r: Request }) {
+  const [sent, setSent] = useState(false)
+  if (r.provider === "openai") return null
+  if (r.status === "done") {
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Button type="button" size="xs" variant="outline" disabled={sent} className="gap-1 rounded-full"
+          onClick={() => { setSent(true); void askReview(t.id) }}>
+          <MessagesSquare className="size-3" /> Second opinion from Codex
+        </Button>
+        <span className="text-xs text-muted-foreground">Codex reviews this reply and its changes in a read-only sandbox{t.workbench ? "; the item's next turn sees what it said" : ""}.</span>
+      </div>
+    )
+  }
+  if (r.status === "failed" && r.limited && !t.workbench) {
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Button type="button" size="xs" variant="outline" disabled={sent} className="gap-1 rounded-full"
+          onClick={() => { setSent(true); void overflowToCodex(r.id) }}>
+          <Forward className="size-3" /> Continue with Codex
+        </Button>
+        <span className="text-xs text-muted-foreground">Claude hit its usage limit. Codex gets this conversation, checks what is already done and finishes it.</span>
+      </div>
+    )
+  }
+  return null
 }
 
 // A running reply: the step it is on, how much of the time limit it has used, and the text being written.

@@ -16,6 +16,24 @@ const TITLE_PROMPT = "Write a title of 3 to 7 words for the request below, as a 
 
 const HANDOVER_KEEP = 24000 // characters of earlier messages handed to a model that has not seen them
 
+// A second opinion: Codex, in a read-only sandbox, reviews the conversation's latest reply and what it changed.
+const REVIEW_PROMPT = `Second opinion, please. Review the work in this conversation, above all the latest reply and anything it changed in this folder: look at git status, git diff (staged and unstaged) and the latest commits (git log -5 --stat, git show) as needed, and open the files involved.
+
+Look for bugs, wrong assumptions, a missed case or requirement, anything the reply claims that the code does not actually do, and anything that breaks this project's rules (its CLAUDE.md or AGENTS.md and the memory files they point to). Judge whether the result is right, not only whether it matches what was asked: if the request itself looks mistaken, say so.
+
+You are in a read-only sandbox: do not try to change files, commit or push. Answer in this shape:
+1. **Problems** you are confident about, each with file:line and why (or "None found").
+2. **Worth checking**: things you are unsure about.
+3. **Verdict**: one line.
+Be concrete and brief; skip praise.`
+const REVIEW_SHOWN = "Second opinion from Codex: review the latest reply and what it changed (read-only)."
+
+// A Claude run stopped by the plan's usage limit (the same signs the workbench looks for).
+const LIMIT_RE = /usage_limit_reached|hit your [\w\s-]{0,20}limit|out of usage credits/i
+function hitLimit(raw, text) {
+  return !!raw && (raw.api_error === "usage_limit_reached" || raw.api_error_status === 429 || LIMIT_RE.test(String(raw.result || ""))) || LIMIT_RE.test(String(text || ""))
+}
+
 const now = () => new Date().toISOString()
 const isActive = (r) => r.status === "queued" || r.status === "running"
 
@@ -162,6 +180,45 @@ export class Desk {
     return { ok: true, id, thread: threadId }
   }
 
+  // Ask Codex for a second opinion on the conversation's latest reply: a read-only Codex turn in the same conversation,
+  // in the folder that reply worked in. It counts toward no project limit (it cannot change files). Works in a
+  // workbench item's conversation too; the item's next Claude turn is handed the review along with the rest.
+  review({ thread }) {
+    const items = this.store.thread(String(thread || ""))
+    if (!items.length) return { ok: false, message: "That conversation no longer exists." }
+    const model = this.config.codexModel
+    if (!model) return { ok: false, message: "Codex is not set up on this computer, so there is no one to ask." }
+    if (items.some(isActive)) return { ok: false, message: "Wait for the working reply to finish first." }
+    const last = items[items.length - 1]
+    if (last.status !== "done") return { ok: false, message: "There is no finished reply to review yet." }
+    const id = randomBytes(6).toString("hex")
+    this.store.add({ id, thread: last.thread, text: REVIEW_PROMPT, shown: REVIEW_SHOWN, kind: "review", readOnly: true, cwd: this.cwd(last),
+      model, provider: "openai", at: now(), status: "queued", ...(last.project ? { project: last.project } : {}) })
+    this.pump()
+    return { ok: true, id, thread: last.thread, message: "Asked Codex for a second opinion." }
+  }
+
+  // Claude hit its usage limit partway through a message: Codex takes it over in the same conversation (it is handed
+  // the conversation so far, and checks what is already done before carrying on). Not in a workbench item, whose
+  // turns run only under the workbench's own Claude rules.
+  overflow({ id }) {
+    const r = this.store.find(String(id || ""))
+    if (!r) return { ok: false, message: "Unknown message." }
+    const model = this.config.codexModel
+    if (!model) return { ok: false, message: "Codex is not set up on this computer." }
+    if (!r.limited) return { ok: false, message: "That reply was not stopped by the Claude usage limit." }
+    if (this.store.state.meta[r.thread]?.workbench) return { ok: false, message: "Workbench items wait for Claude: use the item's Resume once the limit resets." }
+    const items = this.store.thread(r.thread)
+    if (items.some(isActive)) return { ok: false, message: "This conversation already has a message waiting or working." }
+    const asked = [r.text, ...(r.steers || []).map((s) => s.text)].join("\n\n(Added while it worked:)\n")
+    const text = `Claude stopped at its usage limit partway through the message below. Take it over: first check what is already done (git status, git diff, the files involved) and do not redo it, then finish the task.\n\nThe message:\n${asked}`
+    const nid = randomBytes(6).toString("hex")
+    this.store.add({ id: nid, thread: r.thread, text, shown: `Continue with Codex (Claude hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
+      model, provider: "openai", at: now(), status: "queued", ...(r.project ? { project: r.project } : {}) })
+    this.pump()
+    return { ok: true, id: nid, thread: r.thread, message: "Codex is taking it over." }
+  }
+
   // A run's outcome for the program that started it: its status, error, and the last turn's own result fields.
   runInfo(id) {
     const r = this.store.find(id)
@@ -244,7 +301,7 @@ export class Desk {
   project(id) { return id ? (this.config.projects || []).find((p) => p.id === id) : undefined }
 
   // The folder a message runs in: its profile's, else its project's, else the desk's working folder.
-  cwd(r) { return r.profile?.cwd || this.project(r.project)?.path || this.config.workdir }
+  cwd(r) { return r.profile?.cwd || r.cwd || this.project(r.project)?.path || this.config.workdir }
 
   // The desk's rules, plus which project this conversation is for and what to read before changing anything.
   systemPrompt(r) {
@@ -264,7 +321,7 @@ export class Desk {
     const inProject = new Map()
     // A read-only run (a profile that cannot change files, e.g. a workbench discussion) neither counts toward its
     // project's limit nor waits for it: it cannot clash with a run that edits the repo.
-    const writes = (r) => r.project && !r.profile?.readOnly
+    const writes = (r) => r.project && !r.profile?.readOnly && !r.readOnly
     for (const r of running) if (writes(r)) inProject.set(r.project, (inProject.get(r.project) || 0) + 1)
     for (const r of this.store.requests) {
       if (this.jobs.size >= this.config.maxParallel) break
@@ -315,7 +372,9 @@ export class Desk {
     const session = mine.length ? mine[mine.length - 1].session : ""
     const mode = this.config.permissionMode
     const args = ["exec", ...(session ? ["resume"] : []), "--json", "--skip-git-repo-check", "--model", r.model]
-    if (mode === "bypassPermissions") args.push("--dangerously-bypass-approvals-and-sandbox")
+    // A second opinion reads only: a read-only sandbox, and no approval to ask for anything more.
+    if (r.readOnly) args.push("-c", "sandbox_mode='read-only'", "-c", "approval_policy='never'")
+    else if (mode === "bypassPermissions") args.push("--dangerously-bypass-approvals-and-sandbox")
     else {
       args.push("-c", "sandbox_mode='workspace-write'")
       if (mode === "auto") args.push("-c", "approval_policy='on-request'", "-c", "approvals_reviewer='auto_review'")
@@ -448,6 +507,7 @@ export class Desk {
       modelLabel: (openai ? this.models[r.model]?.label || r.model : modelLabel(p.usage.modelId)) || undefined, browserCalls: p.usage.browserCalls || undefined,
       subagents: p.usage.subagents || undefined, refused: res?.refused?.length ? res.refused.slice(0, 20) : undefined,
       needs: status === "done" ? needsFromReply(text) : undefined, links: linksFrom(text),
+      limited: !openai && status === "failed" && hitLimit(res?.raw, text) ? true : undefined,
     }
     this.store.update(r.id, patch)
     if (status === "done" && this.config.autoTitle && !this.store.state.titles[r.thread] && this.store.thread(r.thread)[0].id === r.id) {
@@ -485,7 +545,7 @@ export class Desk {
   // A message as the page sees it: no process or session ids; a profile run shows its short `shown` text (its full
   // prompt can be tens of thousands of characters of rules) and only what kind of run it was.
   shown(r) {
-    const row = { ...r, pid: undefined, session: undefined, shown: undefined, profile: undefined }
+    const row = { ...r, pid: undefined, session: undefined, shown: undefined, profile: undefined, cwd: undefined }
     if (r.shown) row.text = r.shown
     if (r.profile) row.run = { kind: r.profile.kind, readOnly: r.profile.readOnly }
     return row
@@ -516,7 +576,7 @@ export class Desk {
     return {
       generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, models: labels, providers,
       chosenModel: this.chosenModel(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
-      workdir: this.config.workdir, permissionMode: this.config.permissionMode,
+      workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
       projects: (this.config.projects || []).map(({ id, name, path, maxRunning, missing }) => ({ id, name, path, maxRunning, missing })),
     }
   }

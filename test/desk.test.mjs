@@ -311,6 +311,46 @@ describe("desk end to end with a fake claude", () => {
     assert.equal(s.requests.find((r) => r.id === e.id).result, "The model refused.")
   })
 
+  it("asks Codex for a read-only second opinion, and lets Codex take over after Claude's usage limit", async () => {
+    let s = await state()
+    assert.equal(s.codex, "gpt-test")
+    const a = await (await post("/api/send", { text: "build the thing", model: "sonnet", project: "alpha" })).json()
+    assert.equal((await (await post("/api/review", { thread: a.thread })).json()).ok, false) // not finished yet
+    await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
+    const rv = await (await post("/api/review", { thread: a.thread })).json()
+    assert.equal(rv.ok, true)
+    s = await until((s) => s.requests.find((r) => r.id === rv.id)?.status === "done")
+    const row = s.requests.find((r) => r.id === rv.id)
+    assert.deepEqual([row.kind, row.provider, row.model, row.cwd], ["review", "openai", "gpt-test", undefined])
+    assert.match(row.text, /^Second opinion from Codex/) // the page shows the short line, not the whole prompt
+    const full = (await (await fetch(`${base}/api/request/${rv.id}`)).json()).result
+    assert.match(full, /^Codex new \[exec --json --skip-git-repo-check --model gpt-test -c sandbox_mode='read-only' -c approval_policy='never' -\]/)
+    assert.match(full, /This conversation is for the project "Alpha"/) // the project's rules come first
+    assert.match(full, /build the thing[\s\S]*Done \(new\): build the thing[\s\S]*ran in alpha[\s\S]*Second opinion, please/)
+    assert.doesNotMatch(full, /approvals_reviewer/)
+
+    // Claude is told what the review said on its next turn.
+    const b = await (await post("/api/send", { text: "fix what it found", model: "sonnet", thread: a.thread })).json()
+    await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
+    assert.match((await (await fetch(`${base}/api/request/${b.id}`)).json()).result, /answered by another model[\s\S]*Second opinion, please[\s\S]*Codex new[\s\S]*new message:\nfix what it found/)
+
+    // The usage limit: the reply is marked, and Codex takes the message over in the same conversation.
+    const c = await (await post("/api/send", { text: "overlimit big job", model: "sonnet" })).json()
+    assert.equal((await (await post("/api/overflow", { id: a.id })).json()).ok, false) // a normal reply is not offered
+    s = await until((s) => s.requests.find((r) => r.id === c.id)?.status === "failed")
+    assert.equal(s.requests.find((r) => r.id === c.id).limited, true)
+    const o = await (await post("/api/overflow", { id: c.id })).json()
+    assert.equal(o.ok, true)
+    assert.equal(o.thread, c.thread)
+    s = await until((s) => s.requests.find((r) => r.id === o.id)?.status === "done")
+    const took = s.requests.find((r) => r.id === o.id)
+    assert.equal(took.kind, "overflow")
+    assert.match(took.text, /^Continue with Codex \(Claude hit its usage limit\):\noverlimit big job/)
+    const said = (await (await fetch(`${base}/api/request/${o.id}`)).json()).result
+    assert.match(said, /sandbox_mode='workspace-write'/) // the desk's own Codex mode, not read-only
+    assert.match(said, /Claude stopped at its usage limit[\s\S]*The message:\noverlimit big job/)
+  })
+
   it("adds permission rules only after the on-screen confirmation, with a backup", async () => {
     const file = join(dir, ".claude", "settings.json")
     const userFile = join(dir, "claude-home", "settings.json")

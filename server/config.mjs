@@ -61,6 +61,7 @@ export function loadConfig(env = process.env) {
     throw new Error(`DESK_HOST is ${config.host}, which other machines can reach, but DESK_TOKEN is empty. Set DESK_TOKEN to a long random string first.`)
   }
   config.models = { ...CLAUDE_MODELS, ...openaiModels(env, config) }
+  config.codexModel = codexModel(env, config)
   config.projects = loadProjects(tilde(env.DESK_PROJECTS || join(ROOT, "projects.json")))
   return config
 }
@@ -98,6 +99,18 @@ export const CLAUDE_MODELS = {
   opus: { label: "Opus", provider: "claude" },
   sonnet: { label: "Sonnet", provider: "claude" },
   haiku: { label: "Haiku", provider: "claude" },
+}
+
+// The Codex model that gives second opinions and takes over when Claude hits its usage limit: DESK_CODEX_MODEL, else the
+// model the Codex CLI itself defaults to (`model = "..."` in its config.toml), else the first OpenAI model. "" = none.
+function codexModel(env, config) {
+  const openai = Object.keys(config.models).filter((id) => config.models[id].provider === "openai")
+  if (!openai.length) return ""
+  const wanted = (env.DESK_CODEX_MODEL || "").trim()
+  if (openai.includes(wanted)) return wanted
+  let own = ""
+  try { own = (readFileSync(join(config.codexHome, "config.toml"), "utf8").match(/^model\s*=\s*"([^"]+)"/m) || [])[1] || "" } catch { /* no config */ }
+  return openai.includes(own) ? own : openai[0]
 }
 
 // OpenAI models appear only when the Codex CLI is installed. DESK_OPENAI_MODELS names them ("gpt-x=GPT X, gpt-y");

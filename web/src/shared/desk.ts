@@ -46,6 +46,8 @@ export interface Request {
   stopRequested?: boolean
   steers?: { text: string; at: string }[] // messages sent into the run while it worked
   project?: string // id of the project the conversation belongs to
+  kind?: "review" | "overflow" // a Codex second opinion, or Codex taking over after Claude's usage limit
+  limited?: boolean // this Claude reply was stopped by the usage limit
   run?: { kind?: string; readOnly?: boolean } // a run another program started under its own rules (the workbench's Discuss / Implement / Adjust)
 }
 
@@ -82,6 +84,7 @@ export interface State {
   maxParallel: number
   workdir: string
   permissionMode: string
+  codex: string | null // the Codex model for second opinions and taking over (null: Codex is not set up)
   projects: Project[]
   meta: Record<string, { workbench?: { month: string; item: string } }> // per conversation
   workbench: { online: boolean; month?: string; label?: string; project?: string }

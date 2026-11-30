@@ -127,6 +127,7 @@ The ones that matter most:
 | `DESK_WORKDIR` | your home folder | The folder every run starts in |
 | `DESK_PERMISSION_MODE` | `acceptEdits` | How runs may act without asking: `acceptEdits`, `auto` or `bypassPermissions` |
 | `DESK_MODEL` | `sonnet` | Default model for new messages (`opus`, `sonnet`, `haiku`, or an OpenAI model id); the page's picker overrides it |
+| `DESK_CODEX_MODEL` | the Codex CLI's default model | The OpenAI model that gives second opinions and takes over after Claude's usage limit |
 | `DESK_OPENAI_MODELS` | the Codex CLI's own list | OpenAI models to offer, as `id=Label, id2=Label2`; `off` hides them. They appear only when `codex` is installed |
 | `DESK_PERMISSION_CONFIRM` | `dialog` | `none` lets Add permission write without the on-screen dialog (see Permissions) |
 | `DESK_MAX_PARALLEL` | `3` | Runs at once |
@@ -184,6 +185,13 @@ Install the Codex CLI and sign in (`codex login`), then restart the desk: its mo
 A conversation keeps one session per provider, so switching back and forth resumes each side and hands it only the messages it has not seen.
 OpenAI runs are sandboxed by Codex rather than by Claude Code's permission rules: `acceptEdits` and `auto` let a run write inside the working folder with no network (`auto` also sends anything beyond that to Codex's automatic approval review), and `bypassPermissions` removes the sandbox.
 Codex reports tokens and context but no dollar cost, so those replies show no cost.
+
+#### Codex as a second opinion and as overflow
+
+- **Second opinion from Codex**, under a conversation's latest finished Claude reply: Codex reviews that reply and what it changed (git status, diff, recent commits, the files involved) in a **read-only sandbox with no approvals**, and answers with problems, things worth checking and a verdict. It runs in the same conversation, so Claude's next turn is handed the review. It counts toward no project limit. It works in a workbench item's conversation too.
+- **Continue with Codex**, under a Claude reply the plan's usage limit stopped: Codex takes the message over in the same conversation, under the desk's usual Codex sandbox, after checking what is already done. Not offered in workbench items, whose turns wait for Claude and the item's Resume.
+
+Codex reads `AGENTS.md`, not `CLAUDE.md`. To give it the same rules, put a global `~/.codex/AGENTS.md` that points at your Claude rules and memory (and tells Codex not to write the memory).
 
 ### Runs started by other programs (a review workbench)
 

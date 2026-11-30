@@ -186,7 +186,7 @@ function ItemThread({ thread, state, now, top }: { thread: Thread | undefined; s
         {thread && (
           <WorkdirContext.Provider value={state.projects.find((p) => p.id === thread.project)?.path || state.workdir}>
             {items.map((r, i) => (
-              <MessageItem key={r.id} t={thread} r={r} d={details[r.id]} now={now} timeoutSeconds={state.timeoutSeconds}
+              <MessageItem key={r.id} t={thread} r={r} d={details[r.id]} now={now} timeoutSeconds={state.timeoutSeconds} codex={state.codex}
                 slots={state.maxParallel} index={startAt + i} latest={startAt + i === thread.items.length - 1} />
             ))}
           </WorkdirContext.Provider>
@@ -204,7 +204,8 @@ function ItemComposer({ root, step, waiting, visual, busy, thread, discussing }:
   const [text, setTextState] = useState(() => { try { return localStorage.getItem(key) || "" } catch { return "" } })
   const setText = (v: string) => { setTextState(v); try { if (v.trim()) localStorage.setItem(key, v); else localStorage.removeItem(key) } catch { /* private window */ } }
   const [sending, setSending] = useState(false)
-  const working = thread?.items.find((r) => r.status === "running")
+  // Only a Claude turn takes messages mid-run; while a Codex second opinion works, Discuss and Adjust queue behind it.
+  const working = thread?.items.find((r) => r.status === "running" && r.provider !== "openai")
   const go = async (how: "steer" | "say" | "wrong") => {
     const body = text.trim()
     if (!body || sending) return
