@@ -3,7 +3,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-const EMPTY = () => ({ requests: [], titles: {}, needsDone: {}, archived: {}, model: "" })
+// meta: thread id -> what else the desk knows about that conversation (e.g. { workbench: { month, item } }).
+const EMPTY = () => ({ requests: [], titles: {}, needsDone: {}, archived: {}, meta: {}, model: "" })
 
 export class Store {
   constructor(dir) {

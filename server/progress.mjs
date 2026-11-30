@@ -170,6 +170,13 @@ export class Progress {
         durationMs: sum("duration_ms"),
         costUsd: last.total_cost_usd ?? null, // already a running total for the run
         refused: all.flatMap((e) => e.permission_denials || []).map((d) => ({ tool: d.tool_name || "tool", what: toolDetail(d.tool_input), rule: ruleFor(d.tool_name, d.tool_input) })),
+        // The last turn's own result fields, for a program that started the run (/api/run): its structured answer
+        // (--json-schema), why it stopped, and any API error such as a usage limit.
+        raw: {
+          is_error: !!last.is_error, subtype: last.subtype, terminal_reason: last.terminal_reason, api_error_status: last.api_error_status, api_error: last.api_error,
+          result: last.result, structured_output: last.structured_output, session_id: last.session_id,
+          total_cost_usd: last.total_cost_usd, num_turns: sum("num_turns"), permission_denials: all.flatMap((e) => e.permission_denials || []),
+        },
       }
       const windows = event.modelUsage || {}
       const main = windows[this.modelId] || Object.values(windows)[0]

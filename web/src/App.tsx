@@ -14,6 +14,8 @@ import { useSeen } from "./app/seen"
 import { useFinishPop } from "./app/sound"
 import { useSystemDark } from "./app/theme"
 import { ThreadList } from "./app/ThreadList"
+import { WorkbenchItem, WorkbenchList } from "./app/Workbench"
+import { useWorkbench } from "@/shared/workbench"
 import { usePanel } from "./app/usePanel"
 import Badge12 from "./app/ui/badge-12"
 import "./app/wm.css"
@@ -46,8 +48,13 @@ function saveDraft(id: string | null, text: string) {
 export default function App() {
   useSystemDark()
   const now = useNow()
-  const [current, setCurrent] = useState<string | null>(() => location.hash.slice(1) || null)
+  // The hash names the open conversation (#<id>) or workbench item (#wb:P4).
+  const fromHash = () => { const h = decodeURIComponent(location.hash.slice(1)); return h.startsWith("wb:") ? { wb: h.slice(3), id: null } : { wb: null, id: h || null } }
+  const [current, setCurrent] = useState<string | null>(() => fromHash().id)
+  const [wbItem, setWbItem] = useState<string | null>(() => fromHash().wb)
   const { state, threads, error } = useDesk()
+  const wbOnline = !!state?.workbench?.online
+  const { wb, message: wbMessage } = useWorkbench(wbOnline)
   const { unread, markSeen } = useSeen()
   const [filter, setFilter] = useState<Filter>("all")
   const [projectView, setProjectViewState] = useState(() => remembered("desk-project-view", "all"))
@@ -56,7 +63,8 @@ export default function App() {
   const setNewProject = (v: string) => { setNewProjectState(v); remember("desk-project-new", v) }
   const [listOpen, setListOpen] = usePanel("list")
   const [pane, setPane] = useState<"list" | "convo">(() => (location.hash.slice(1) ? "convo" : "list"))
-  const shown = useMemo(() => filterThreads(threads, filter, projectView), [threads, filter, projectView])
+  // While the workbench is open, its items' conversations are listed under it, not among the others.
+  const shown = useMemo(() => filterThreads(threads, filter, projectView).filter((x) => !(wbOnline && x.workbench)), [threads, filter, projectView, wbOnline])
   const sound = useFinishPop(threads, !!state)
 
   const [text, setTextState] = useState(() => loadDraft(current))
@@ -69,15 +77,26 @@ export default function App() {
     saveDraft(current, text)
     setTextState(loadDraft(id))
     setCurrent(id)
+    setWbItem(null)
     setPane(id ? "convo" : "list")
     history.replaceState(null, "", id ? `${location.pathname}#${id}` : location.pathname)
+  }
+  const pickItem = (root: string) => {
+    saveDraft(current, text)
+    setCurrent(null)
+    setWbItem(root)
+    setPane("convo")
+    history.replaceState(null, "", `${location.pathname}#wb:${encodeURIComponent(root)}`)
   }
   const keyState = useRef({ shown, current, select })
   useEffect(() => { keyState.current = { shown, current, select } })
 
   // Back and forward, or a pasted #conversation link.
   useEffect(() => {
-    const onHash = () => { const id = location.hash.slice(1) || null; if (id !== keyState.current.current) keyState.current.select(id) }
+    const onHash = () => {
+      const h = fromHash()
+      if (h.wb) { setWbItem(h.wb); setCurrent(null); setPane("convo") } else if (h.id !== keyState.current.current) keyState.current.select(h.id)
+    }
     window.addEventListener("hashchange", onHash)
     return () => window.removeEventListener("hashchange", onHash)
   }, [])
@@ -182,7 +201,8 @@ export default function App() {
           <div className={cn("min-h-0 md:flex md:flex-col", pane === "list" ? "flex flex-col" : "hidden")}>
             {/* Folded on a wide screen it is a strip; a phone always shows the whole list (one pane at a time). */}
             <div className={cn("min-h-0 flex-1 flex-col", listOpen ? "flex" : "flex md:hidden")}>
-              <ThreadList threads={threads} shown={shown} filter={filter} onFilter={setFilter} current={current}
+              <ThreadList top={wbOnline ? <WorkbenchList wb={wb} label={state.workbench.label || ""} message={wbMessage} selected={wbItem} onPick={pickItem} /> : null}
+                threads={threads} shown={shown} filter={filter} onFilter={setFilter} current={current}
                 onSelect={select} onNew={startNew} now={now} unread={unread} onFold={() => setListOpen(false)}
                 projects={state.projects} project={projectView} onProject={(v) => { setProjectView(v); if (v !== "all" && v !== "none") setNewProject(v) }} />
             </div>
@@ -195,7 +215,10 @@ export default function App() {
             )}
           </div>
           <div className={cn("min-h-0 min-w-0 md:flex", pane === "convo" ? "flex" : "hidden")}>
-            {t
+            {wbItem
+              ? (wb ? <WorkbenchItem key={wbItem} wb={wb} root={wbItem} thread={threads.find((x) => x.id === wb.threads[wbItem])} state={state} now={now} onBack={() => setPane("list")} />
+                : <WorkbenchClosed message={wbOnline ? wbMessage || "Loading the workbench…" : "The workbench isn't running. Double-click review_agent.cmd to start it; this item's conversation stays in the list meanwhile."} onBack={() => setPane("list")} />)
+              : t
               ? <Conversation key={t.id} t={t} state={state} now={now} composer={composer} onBack={() => setPane("list")} />
               : <Intro state={state} onIdea={(i) => { setText(i); box.current?.focus() }} composer={composer} onBack={() => setPane("list")} />}
           </div>
@@ -247,6 +270,15 @@ function TopBar({ state, threads, onFilter, sound }: {
         )}
       </span>
     </header>
+  )
+}
+
+function WorkbenchClosed({ message, onBack }: { message: string; onBack: () => void }) {
+  return (
+    <section className="flex flex-1 flex-col items-center justify-center p-8 text-center text-sm text-muted-foreground">
+      <button type="button" onClick={onBack} className="mb-4 text-xs underline md:hidden">Back to the list</button>
+      {message}
+    </section>
   )
 }
 

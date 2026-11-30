@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
 import { loadConfig } from "../server/config.mjs"
+import { structuredText } from "../server/desk.mjs"
 import { createDesk } from "../server/index.mjs"
 import { addPermissions, confirmKind } from "../server/permissions.mjs"
 import { linksFrom, modelLabel, needsFromReply, Progress, ruleFor } from "../server/progress.mjs"
@@ -35,6 +36,12 @@ describe("progress", () => {
     p.feed("not json")
     assert.equal(p.out().draft, "Hi")
   })
+  it("shows a structured answer as readable text", () => {
+    assert.equal(structuredText({ summary: "One change.", items: [{ id: "P4j", title: "Applicators", decision: "code", what: "Adds it.", why: "Asked for.", commit_tag: "[agent-2026-10 P4j]", next_steps: [{ title: "More products" }] }] }),
+      "One change.\n\n---\n\n**P4j** **Applicators** (code)\n\nAdds it.\n\n*Why:* Asked for.\n\n*Commit:* `[agent-2026-10 P4j]`\n\n*Next steps it named:* More products")
+    assert.match(structuredText({ word: "lantern" }), /^```json\n\{\n {2}"word": "lantern"\n\}\n```$/)
+    assert.equal(structuredText(null), "")
+  })
   it("suggests a rule for a refused action", () => {
     assert.equal(ruleFor("Bash", { command: "npm test" }), "Bash(npm test)")
     assert.equal(ruleFor("Bash", { command: "echo $(whoami)" }), "")
@@ -60,7 +67,7 @@ describe("progress", () => {
 })
 
 describe("desk end to end with a fake claude", () => {
-  let dir, server, base, desk
+  let dir, server, base, desk, runner
   const asked = [] // what the confirmation dialog was asked, and what "the person at the screen" answers
   let answer = true
   before(async () => {
@@ -77,6 +84,7 @@ describe("desk end to end with a fake claude", () => {
     const made = createDesk(config, { confirm: async (message) => { asked.push(message); return answer } })
     server = made.server
     desk = made.desk
+    runner = made.runner
     desk.recover()
     await new Promise((r) => server.listen(0, "127.0.0.1", r))
     base = `http://127.0.0.1:${server.address().port}`
@@ -196,6 +204,61 @@ describe("desk end to end with a fake claude", () => {
     const f = await (await post("/api/send", { text: "follow up", model: "opus", thread: b.thread, project: "ghost" })).json()
     s = await until((s) => s.requests.find((r) => r.id === f.id)?.status === "done")
     assert.equal(s.requests.find((r) => r.id === f.id).project, "alpha")
+  })
+
+  it("starts a run for a local program under its own profile, only with the runner token", async () => {
+    const run = (body, key = runner) => fetch(`${base}/api/run`, { method: "POST", headers: { "Content-Type": "application/json", "X-Desk-Runner": key }, body: JSON.stringify(body) })
+    const info = async (id) => (await fetch(`${base}/api/run/${id}`, { headers: { "X-Desk-Runner": runner } })).json()
+    const profile = { kind: "implement", permissionMode: "dontAsk", cwd: join(dir, "alpha"), allowedTools: ["Read", "Bash(git status:*)"],
+      disallowedTools: ["Bash(git push:*)"], addDirs: [dir], env: { WEBSITE_AGENT: "1" }, maxBudgetUsd: 40, jsonSchema: { type: "object" } }
+    // The page's way in, a wrong token, and a profile that would skip every check are all refused.
+    assert.equal((await post("/api/run", { text: "x", model: "opus", profile })).status, 404)
+    assert.equal((await run({ text: "x", model: "opus", profile }, "wrong")).status, 403)
+    assert.match((await (await run({ text: "x", model: "opus", profile: { ...profile, permissionMode: "bypassPermissions" } })).json()).message, /not allowed/)
+
+    const a = await (await run({ text: "the full rules and brief", model: "opus", project: "alpha", profile, title: "P4 Upsells (October)",
+      workbench: { month: "2026-10", item: "P4", shown: "Implement P4" } })).json()
+    assert.equal(a.ok, true)
+    let s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
+    const row = s.requests.find((r) => r.id === a.id)
+    // The page sees the short text and the kind of run, never the full prompt or the profile's rules.
+    assert.deepEqual([row.text, row.run, row.profile], ["Implement P4", { kind: "implement", readOnly: false }, undefined])
+    assert.equal(s.titles[a.thread], "P4 Upsells (October)")
+    assert.deepEqual(s.meta[a.thread], { workbench: { month: "2026-10", item: "P4" } })
+    const got = await info(a.id)
+    assert.equal(got.status, "done")
+    assert.deepEqual(got.raw.structured_output, { prompt: "the full rules and brief", mode: "dontAsk", allowed: ["Read", "Bash(git status:*)"],
+      denied: ["Bash(git push:*)"], dirs: [dir], budget: "40", settings: false, system: null, cwd: "alpha", env: "1", resumed: "new" })
+
+    // The page cannot start a turn in a workbench conversation; the program can, and it resumes the same session.
+    const typed = await (await post("/api/send", { text: "hi", model: "opus", thread: a.thread })).json()
+    assert.equal(typed.ok, false)
+    const b = await (await run({ text: "now adjust it", model: "opus", project: "alpha", thread: a.thread, profile: { ...profile, readOnly: true } })).json()
+    assert.equal(b.thread, a.thread)
+    s = await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
+    assert.equal((await info(b.id)).raw.structured_output.resumed, "resumed")
+  })
+
+  it("passes the workbench's state and clicks through, and shows it closed once it stops checking in", async () => {
+    const { createServer } = await import("node:http")
+    const clicks = []
+    const wb = createServer((req, res) => {
+      const u = new URL(req.url, "http://x")
+      if (u.searchParams.get("t") !== "tok") { res.writeHead(403); return res.end() }
+      if (u.pathname === "/state") { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ month: "October 2026", index: [] })) }
+      if (u.pathname === "/choose") { let b = ""; req.on("data", (c) => { b += c }); req.on("end", () => { clicks.push(JSON.parse(b)); res.writeHead(200); res.end("{}") }); return }
+      res.writeHead(404); res.end()
+    })
+    await new Promise((r) => wb.listen(0, "127.0.0.1", r))
+    const reg = (body) => fetch(`${base}/api/workbench/register`, { method: "POST", headers: { "X-Desk-Runner": runner }, body: JSON.stringify(body) })
+    assert.equal((await reg({ url: "http://example.com:80", token: "tok" })).status, 400)
+    assert.equal((await (await fetch(`${base}/api/workbench`)).json()).online, false)
+    assert.equal((await reg({ url: `http://127.0.0.1:${wb.address().port}`, token: "tok", month: "2026-10", label: "October 2026", project: "alpha" })).status, 200)
+    assert.deepEqual((await state()).workbench, { online: true, month: "2026-10", label: "October 2026", project: "alpha" })
+    assert.equal((await (await fetch(`${base}/api/workbench`)).json()).state.month, "October 2026")
+    assert.equal((await (await post("/api/workbench/choose", { id: "P4", action: "select" })).json()).ok, true)
+    assert.deepEqual(clicks, [{ id: "P4", action: "select", text: "" }])
+    wb.close()
   })
 
   it("lists a subagent's own steps under the Agent step that started it", async () => {

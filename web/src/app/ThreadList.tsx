@@ -1,5 +1,5 @@
 // The conversation list: filter tabs and one row per conversation.
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import { Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,8 @@ import Badge9 from "./ui/badge-9"
 import Badge12 from "./ui/badge-12"
 import Tabs4 from "./ui/tabs-4"
 
-export function ThreadList({ threads, shown, filter, onFilter, current, onSelect, onNew, now, unread, onFold, projects, project, onProject }: {
+export function ThreadList({ top, threads, shown, filter, onFilter, current, onSelect, onNew, now, unread, onFold, projects, project, onProject }: {
+  top?: ReactNode // the workbench's items, above the conversations
   threads: Thread[]
   projects: Project[]
   project: string // "all", "none" or a project id
@@ -76,6 +77,7 @@ export function ThreadList({ threads, shown, filter, onFilter, current, onSelect
         />
       </div>
       <div ref={listRef} className="wm-scroll min-h-0 flex-1 overflow-y-auto border-t">
+        {top}
         {shown.length === 0 && (
           <p className="p-4 text-sm text-muted-foreground">{filter === "all" ? "Nothing yet. Your conversations appear here." : "Nothing here."}</p>
         )}

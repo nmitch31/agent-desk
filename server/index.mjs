@@ -13,6 +13,7 @@ import { loadConfig } from "./config.mjs"
 import { Desk } from "./desk.mjs"
 import { addPermissions, confirmKind, scopes } from "./permissions.mjs"
 import { Store } from "./store.mjs"
+import { runnerToken, Workbench } from "./workbench.mjs"
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
@@ -60,6 +61,15 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
   // A caller that brings its own confirmation (the tests do) has a way to ask, whatever the platform.
   const kindOfConfirm = confirm && config.permissionConfirm !== "none" ? "dialog" : confirmKind(config)
   const permission = { confirm: kindOfConfirm, scopes: scopes(config).map(({ id, label, path }) => ({ id, label, path })) }
+  const workbench = new Workbench()
+  const runner = runnerToken(config)
+
+  // Programs on this computer that start runs (the review workbench) show the runner token instead of the page's.
+  const runnerActions = {
+    "/api/run": (b) => desk.run(b),
+    "/api/run/stop": (b) => desk.stop(String(b.id || "")),
+    "/api/workbench/register": (b) => workbench.register(b),
+  }
 
   // With DESK_TOKEN set, open the page once as /?token=<token>; it stores the token in a cookie and drops it from the URL.
   function authorized(req, url) {
@@ -89,12 +99,28 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/model": (b) => desk.setModel(String(b.model || "")),
     "/api/needs-done": (b) => desk.needsDone(String(b.id || "")),
     "/api/archive": (b) => desk.archive(String(b.thread || ""), b.archived !== false),
+    "/api/workbench/choose": (b) => workbench.choose(b),
     // Waits for the click in the on-screen dialog (up to 2 minutes) before it answers.
     "/api/permissions": (b) => addPermissions(config, b, confirm ? { confirm, kindOfConfirm } : { kindOfConfirm }),
   }
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || "/", "http://desk.local")
+    const runnerKey = String(req.headers["x-desk-runner"] || "")
+    if (runnerKey) {
+      if (!same(runnerKey, runner)) return send(res, 403, { ok: false, message: "Wrong runner token." })
+      try {
+        const info = /^\/api\/run\/([a-f0-9]{6,32})$/.exec(url.pathname)
+        if (req.method === "GET" && info) { const r = desk.runInfo(info[1]); return send(res, r.ok ? 200 : 404, r) }
+        if (req.method === "POST" && runnerActions[url.pathname]) {
+          const result = await runnerActions[url.pathname](await readBody(req, 2_000_000))
+          return send(res, result.ok ? 200 : 400, result)
+        }
+        return send(res, 404, { ok: false, message: "Not found." })
+      } catch (e) {
+        return send(res, 400, { ok: false, message: e instanceof Error ? e.message : String(e) })
+      }
+    }
     if (!authorized(req, url)) return send(res, 401, "Open this page once with ?token=<your DESK_TOKEN>.")
     if (config.token && url.searchParams.get("token")) {
       res.writeHead(303, {
@@ -104,7 +130,14 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
       return res.end()
     }
     try {
-      if (req.method === "GET" && url.pathname === "/api/state") return send(res, 200, { ...desk.snapshot(), permission })
+      if (req.method === "GET" && url.pathname === "/api/state") return send(res, 200, { ...desk.snapshot(), permission, workbench: workbench.summary() })
+      if (req.method === "GET" && url.pathname === "/api/workbench") return send(res, 200, await workbench.state())
+      // A screenshot (by bare file name) or the month's report, from the workbench's own folders.
+      if (req.method === "GET" && (url.pathname === "/api/workbench/shot" || url.pathname === "/api/workbench/report")) {
+        const name = url.searchParams.get("f") || ""
+        const got = await workbench.file(url.pathname.endsWith("shot") ? `/shot?f=${encodeURIComponent(name)}` : "/report")
+        return got ? send(res, 200, got.body, { "Content-Type": got.type }) : send(res, 404, "Not found.")
+      }
       const detail = /^\/api\/request\/([a-f0-9]{6,32})$/.exec(url.pathname)
       if (req.method === "GET" && detail) {
         const from = url.searchParams.get("from")
@@ -124,7 +157,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     }
   })
 
-  return { server, desk, store, config }
+  return { server, desk, store, config, workbench, runner }
 }
 
 // Started directly (node server/index.mjs), not imported by the tests. pathToFileURL gives the same form on Windows too.

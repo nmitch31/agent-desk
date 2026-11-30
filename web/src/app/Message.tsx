@@ -108,19 +108,21 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait }: {
         </div>
         <div key={r.status} className="animate-in fade-in slide-in-from-bottom-1 duration-500 motion-reduce:animate-none">{body}</div>
         {refused.length > 0 && (
-          <Alert25 className="mt-3" title={`${refused.length} action${refused.length === 1 ? " was" : "s were"} refused by the permission mode`}>
+          <Alert25 className="mt-3" title={`${refused.length} action${refused.length === 1 ? " was" : "s were"} refused by ${r.run ? "this turn's rules" : "the permission mode"}`}>
             <ul className="mt-1 space-y-1">
               {refused.map((x, i) => (
                 <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
                   <span><span className="font-mono">{shortTool(x.tool)}</span> {x.what}</span>
-                  {x.rule && (
+                  {x.rule && !r.run && (
                     <Button type="button" size="xs" variant="outline" className="rounded-full" title={`Open Add permission with ${x.rule}`}
                       onClick={() => openPermission(x.rule)}>Allow this</Button>
                   )}
                 </li>
               ))}
             </ul>
-            <p className="mt-1">To allow one, use Add permission under the message box, then send the message again.</p>
+            <p className="mt-1">{r.run
+              ? "This turn ran under the rules of the program that started it (the workbench's allowlist in implement.py), not the desk's, so Add permission does not change them."
+              : "To allow one, use Add permission under the message box, then send the message again."}</p>
           </Alert25>
         )}
         {d?.stderr && r.status === "failed" && (

@@ -29,6 +29,51 @@ const killGroup = killTree
 // One message on a Claude run's input (--input-format stream-json).
 const userLine = (text) => `${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`
 
+// A run profile: how a run started by another program on this computer (the review workbench, through /api/run) is
+// allowed to work, instead of the desk's own settings: its permission mode and exact tool rules, folders, environment,
+// budget and structured answer. Only that private API takes one; the page cannot. Never bypassPermissions.
+const PROFILE_MODES = ["dontAsk", "acceptEdits", "default", "plan", "auto"]
+const strings = (x) => (Array.isArray(x) ? x.map(String).filter(Boolean) : [])
+export function cleanProfile(p) {
+  if (!p || typeof p !== "object") return { error: "A run needs a profile." }
+  const mode = String(p.permissionMode || "dontAsk")
+  if (!PROFILE_MODES.includes(mode)) return { error: `Permission mode ${mode} is not allowed for a run profile.` }
+  if (!p.cwd || !existsSync(String(p.cwd))) return { error: `The run's folder was not found: ${p.cwd}` }
+  const env = {}
+  for (const [k, v] of Object.entries(p.env || {})) if (/^[A-Z0-9_]+$/i.test(k)) env[k] = String(v)
+  const budget = Number(p.maxBudgetUsd)
+  return {
+    profile: {
+      permissionMode: mode, allowedTools: strings(p.allowedTools), disallowedTools: strings(p.disallowedTools),
+      addDirs: strings(p.addDirs), cwd: String(p.cwd), env, maxBudgetUsd: budget > 0 ? budget : undefined,
+      jsonSchema: p.jsonSchema && typeof p.jsonSchema === "object" ? p.jsonSchema : undefined,
+      systemPrompt: typeof p.systemPrompt === "string" && p.systemPrompt ? p.systemPrompt : undefined,
+      readOnly: !!p.readOnly, kind: String(p.kind || "").slice(0, 40) || undefined,
+      // The caller may keep its own clock (the workbench counts only time the computer is awake); 0 = the desk's limit.
+      timeoutMinutes: Number(p.timeoutMinutes) > 0 ? Math.min(Number(p.timeoutMinutes), 24 * 60) : undefined,
+    },
+  }
+}
+
+// A structured answer as readable Markdown: its summary, then each item (id, title, decision, what, why, the commit),
+// the shape the review workbench's agent answers in; anything else as a JSON block.
+const FENCE = "```"
+export function structuredText(obj) {
+  if (!obj || typeof obj !== "object") return ""
+  if (!Array.isArray(obj.items)) return `${FENCE}json\n${JSON.stringify(obj, null, 2).slice(0, 20000)}\n${FENCE}`
+  const out = obj.summary ? [String(obj.summary)] : []
+  for (const i of obj.items) {
+    const lines = [[i.id && `**${i.id}**`, i.title && `**${i.title}**`, i.decision && `(${i.decision})`].filter(Boolean).join(" ")]
+    if (i.what) lines.push(String(i.what))
+    if (i.why) lines.push(`*Why:* ${i.why}`)
+    if (i.commit_tag) lines.push(`*Commit:* \`${i.commit_tag}\``)
+    const next = Array.isArray(i.next_steps) ? i.next_steps.map((n) => n?.title).filter(Boolean) : []
+    if (next.length) lines.push(`*Next steps it named:* ${next.join("; ")}`)
+    out.push(lines.join("\n\n"))
+  }
+  return out.join("\n\n---\n\n") || "(An empty answer.)"
+}
+
 // The child's environment: without CLAUDECODE, so a desk started from inside a Claude Code session can still run it.
 function childEnv(extra) {
   const env = { ...process.env, ...extra }
@@ -71,6 +116,11 @@ export class Desk {
         return { ok: true, id: running.id, thread, steered: true, message: "Sent to the working reply: it reads this after its current step." }
       }
     }
+    // A workbench item's conversation takes new turns only from the workbench (its Discuss / Implement / Adjust), which
+    // picks the rules each turn runs under; typing into a turn that is working is fine (handled above).
+    if (thread && this.store.state.meta[thread]?.workbench) {
+      return { ok: false, message: "This conversation belongs to a workbench item: use the item's Discuss or Adjust box, or its buttons." }
+    }
     // A conversation keeps the project it started in; a new one takes the project picked for it (or none).
     const where = thread ? (this.store.thread(thread)[0].project || "") : String(project || "")
     const proj = this.project(where)
@@ -82,6 +132,43 @@ export class Desk {
     this.store.add({ id, thread: threadId, text: body, model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(where ? { project: where } : {}) })
     this.pump()
     return { ok: true, id, thread: threadId }
+  }
+
+  // A run another program on this computer asked for (/api/run): a Claude message under its own profile, in a
+  // conversation it names (a new one when `thread` is empty or unknown, kept under that id so it can come back to it).
+  // `title` names a new conversation; `workbench` ties it to a review-workbench item so the page shows it there.
+  run({ text, thread, project, model, profile, title, workbench }) {
+    const body = String(text || "").trim()
+    if (!body) return { ok: false, message: "A run needs a message." }
+    if (body.length > 400000) return { ok: false, message: "That message is over 400,000 characters." }
+    const pick = this.models[model] && this.models[model].provider === "claude" ? model : ""
+    if (!pick) return { ok: false, message: `Unknown Claude model: ${model}` }
+    const clean = cleanProfile(profile)
+    if (clean.error) return { ok: false, message: clean.error }
+    const proj = this.project(String(project || ""))
+    if (project && !proj) return { ok: false, message: `Project ${project} is not in projects.json.` }
+    const threadId = /^[0-9a-f-]{36}$/i.test(String(thread || "")) ? String(thread) : randomUUID()
+    const items = this.store.thread(threadId)
+    if (items.length && (items[0].project || "") !== (proj?.id || "")) return { ok: false, message: "That conversation belongs to another project." }
+    const id = randomBytes(6).toString("hex")
+    if (this.store.state.archived[threadId]) delete this.store.state.archived[threadId]
+    if (title && !this.store.state.titles[threadId]) this.store.state.titles[threadId] = String(title).replace(/\s+/g, " ").trim().slice(0, 160)
+    if (workbench && typeof workbench === "object") {
+      this.store.state.meta[threadId] = { ...this.store.state.meta[threadId], workbench: { month: String(workbench.month || ""), item: String(workbench.item || "") } }
+    }
+    const shown = String(workbench?.shown || "").trim() // what the page shows as "You" (the full prompt stays in the run)
+    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown: short(shown, 4000) } : {}), model: pick, provider: "claude", at: now(), status: "queued", profile: clean.profile, ...(proj ? { project: proj.id } : {}) })
+    this.pump()
+    return { ok: true, id, thread: threadId }
+  }
+
+  // A run's outcome for the program that started it: its status, error, and the last turn's own result fields.
+  runInfo(id) {
+    const r = this.store.find(id)
+    if (!r) return { ok: false, message: "Unknown run." }
+    const done = !isActive(r)
+    const raw = done ? readProgress(this.store.runFile(id)).result?.raw || null : null
+    return { ok: true, id, thread: r.thread, status: r.status, error: r.error || "", contextTokens: r.contextTokens || null, raw }
   }
 
   // Write a message into a running Claude run's input. False when that run cannot take one (Codex, stopping, or its
@@ -156,8 +243,8 @@ export class Desk {
   // Start the oldest queued messages while slots are free, one per conversation.
   project(id) { return id ? (this.config.projects || []).find((p) => p.id === id) : undefined }
 
-  // The folder a message runs in: its project's, else the desk's working folder.
-  cwd(r) { return this.project(r.project)?.path || this.config.workdir }
+  // The folder a message runs in: its profile's, else its project's, else the desk's working folder.
+  cwd(r) { return r.profile?.cwd || this.project(r.project)?.path || this.config.workdir }
 
   // The desk's rules, plus which project this conversation is for and what to read before changing anything.
   systemPrompt(r) {
@@ -175,15 +262,18 @@ export class Desk {
     const running = this.store.requests.filter((r) => r.status === "running")
     const busy = new Set(running.map((r) => r.thread))
     const inProject = new Map()
-    for (const r of running) if (r.project) inProject.set(r.project, (inProject.get(r.project) || 0) + 1)
+    // A read-only run (a profile that cannot change files, e.g. a workbench discussion) neither counts toward its
+    // project's limit nor waits for it: it cannot clash with a run that edits the repo.
+    const writes = (r) => r.project && !r.profile?.readOnly
+    for (const r of running) if (writes(r)) inProject.set(r.project, (inProject.get(r.project) || 0) + 1)
     for (const r of this.store.requests) {
       if (this.jobs.size >= this.config.maxParallel) break
       if (r.status !== "queued" || busy.has(r.thread)) continue
       const p = this.project(r.project)
-      if (p && (inProject.get(p.id) || 0) >= p.maxRunning) continue
+      if (p && writes(r) && (inProject.get(p.id) || 0) >= p.maxRunning) continue
       // A queued message waits behind any earlier message of its conversation that is still queued.
       busy.add(r.thread)
-      if (p) inProject.set(p.id, (inProject.get(p.id) || 0) + 1)
+      if (p && writes(r)) inProject.set(p.id, (inProject.get(p.id) || 0) + 1)
       this.start(r)
     }
     this.onChange()
@@ -234,8 +324,27 @@ export class Desk {
     return [...args, ...(session ? [session] : []), "-"]
   }
 
+  // A profile run: the same streaming flags (so it shows live and takes messages mid-run), but only the profile's rules:
+  // no desk settings file, no desk system prompt unless the profile brings one.
+  profileArgs(r) {
+    const p = r.profile
+    const resume = this.sameProvider(r).length > 0
+    const args = ["-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages",
+      "--verbose", "--include-partial-messages", "--permission-mode", p.permissionMode]
+    if (p.systemPrompt) args.push("--append-system-prompt", p.systemPrompt)
+    // These flags take several values each, so every list ends at the next flag (the message goes in on stdin).
+    if (p.allowedTools.length) args.push("--allowedTools", ...p.allowedTools)
+    if (p.disallowedTools.length) args.push("--disallowedTools", ...p.disallowedTools)
+    if (p.addDirs.length) args.push("--add-dir", ...p.addDirs)
+    if (p.maxBudgetUsd) args.push("--max-budget-usd", String(p.maxBudgetUsd))
+    if (p.jsonSchema) args.push("--json-schema", JSON.stringify(p.jsonSchema))
+    args.push(...(resume ? ["--resume", r.thread] : ["--session-id", r.thread]))
+    return args
+  }
+
   args(r) {
     if (this.providerOf(r) === "openai") return this.codexArgs(r)
+    if (r.profile) return this.profileArgs(r)
     const resume = this.sameProvider(r).length > 0
     // Input stays open as stream-json so messages can be added while it works; --replay-user-messages echoes each one
     // back, which tells the desk the run has read it (and puts it in the transcript where it landed).
@@ -259,7 +368,7 @@ export class Desk {
       const [program, ...lead] = resolveCommand(binary)
       child = spawn(program, [...lead, ...this.args(r)], {
         cwd: this.cwd(r), detached: true, windowsHide: true, stdio: ["pipe", out, err],
-        env: childEnv({ DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread }),
+        env: childEnv({ ...(r.profile?.env || {}), DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread }),
       })
     } catch (e) {
       closeSync(out); closeSync(err)
@@ -267,12 +376,12 @@ export class Desk {
       return
     }
     closeSync(out); closeSync(err) // the child holds its own copies
-    const job = { child, timedOut: false, open: false, sent: 0 }
+    const job = { child, timedOut: false, open: false, sent: 0, limit: this.limitSeconds(r) }
     job.timer = setTimeout(() => {
       job.timedOut = true
       killGroup(child.pid, "SIGTERM")
       setTimeout(() => { if (this.jobs.has(r.id)) killGroup(child.pid, "SIGKILL") }, KILL_GRACE_MS).unref()
-    }, this.config.timeoutSeconds * 1000)
+    }, job.limit * 1000)
     this.jobs.set(r.id, job)
     this.store.update(r.id, { status: "running", startedAt: now(), pid: child.pid })
     child.on("error", (e) => this.finish(r.id, null, `Could not start ${binary}: ${e.message}`))
@@ -296,6 +405,8 @@ export class Desk {
     job.watch.unref?.()
   }
 
+  limitSeconds(r) { return r.profile?.timeoutMinutes ? r.profile.timeoutMinutes * 60 : this.config.timeoutSeconds }
+
   finish(id, code, startError) {
     const job = this.jobs.get(id)
     if (!job) return
@@ -309,7 +420,7 @@ export class Desk {
     let status = "done"
     let error = startError || ""
     if (r.stopRequested) status = "stopped"
-    else if (job.timedOut) { status = "failed"; error = `Stopped at the ${Math.round(this.config.timeoutSeconds / 60)}-minute time limit.` }
+    else if (job.timedOut) { status = "failed"; error = `Stopped at the ${Math.round(job.limit / 60)}-minute time limit.` }
     else if (!res) { status = "failed"; error = error || `The run ended (exit ${code}) without a reply.` }
     else if (res.isError) status = "failed"
     this.settle(r, { status, error, exitCode: code, progress: p })
@@ -319,7 +430,9 @@ export class Desk {
   settle(r, { status, error = "", exitCode = null, progress = null }) {
     const p = progress || readProgress(this.store.runFile(r.id))
     const res = p.result
-    const text = res?.text || error || (status === "stopped" ? "Stopped before it finished." : "")
+    // A run with a structured answer (--json-schema) replies with that JSON; the page shows it as readable text.
+    const answer = r.profile?.jsonSchema ? structuredText(res?.raw?.structured_output) : ""
+    const text = answer || res?.text || error || (status === "stopped" ? "Stopped before it finished." : "")
     const openai = this.providerOf(r) === "openai"
     const session = p.session || (openai ? undefined : r.session)
     // Codex events carry no model name, run time or context size: the label is the picker's, the time is measured here
@@ -369,12 +482,21 @@ export class Desk {
     } catch { /* keep the stand-in title */ }
   }
 
+  // A message as the page sees it: no process or session ids; a profile run shows its short `shown` text (its full
+  // prompt can be tens of thousands of characters of rules) and only what kind of run it was.
+  shown(r) {
+    const row = { ...r, pid: undefined, session: undefined, shown: undefined, profile: undefined }
+    if (r.shown) row.text = r.shown
+    if (r.profile) row.run = { kind: r.profile.kind, readOnly: r.profile.readOnly }
+    return row
+  }
+
   // What the page polls: every message (newest first, replies cut), titles, open to-dos and settings.
   snapshot() {
     const s = this.store.state
     const live = {}
     const requests = [...s.requests].reverse().map((r) => {
-      const row = { ...r, pid: undefined, session: undefined }
+      const row = this.shown(r)
       if (r.status === "running") {
         const p = readProgress(this.store.runFile(r.id), 1)
         const step = p.steps[0]
@@ -392,7 +514,7 @@ export class Desk {
     for (const [id, m] of Object.entries(this.models)) { labels[id] = m.label; providers[id] = m.provider }
     for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
-      generatedAt: now(), requests, titles: s.titles, archived: s.archived, models: labels, providers,
+      generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, models: labels, providers,
       chosenModel: this.chosenModel(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode,
       projects: (this.config.projects || []).map(({ id, name, path, maxRunning, missing }) => ({ id, name, path, maxRunning, missing })),
@@ -414,7 +536,7 @@ export class Desk {
       stderr = readFileSync(file, "utf8").slice(Math.max(0, size - 8000))
     } catch { /* no error output */ }
     return {
-      ...r, pid: undefined, session: undefined, needs: this.store.state.needsDone[id] ? undefined : r.needs,
+      ...this.shown(r), needs: this.store.state.needsDone[id] ? undefined : r.needs,
       steps: p.steps, stepFrom: start, stepCount: p.stepCount, draft: p.draft, stderr,
     }
   }

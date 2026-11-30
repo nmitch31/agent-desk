@@ -46,6 +46,7 @@ export interface Request {
   stopRequested?: boolean
   steers?: { text: string; at: string }[] // messages sent into the run while it worked
   project?: string // id of the project the conversation belongs to
+  run?: { kind?: string; readOnly?: boolean } // a run another program started under its own rules (the workbench's Discuss / Implement / Adjust)
 }
 
 export interface Project { id: string; name: string; path: string; maxRunning: number; missing?: boolean }
@@ -82,6 +83,8 @@ export interface State {
   workdir: string
   permissionMode: string
   projects: Project[]
+  meta: Record<string, { workbench?: { month: string; item: string } }> // per conversation
+  workbench: { online: boolean; month?: string; label?: string; project?: string }
 }
 
 export interface Usage { tokens: number; output: number; cost: number; ms: number; model: string; ctx: number; window: number; pct: number | null }
@@ -100,6 +103,7 @@ export interface Thread {
   usage: Usage
   when: string
   project: string // "" when the conversation has none
+  workbench: boolean // a workbench item's conversation (it takes new turns only from the item's card)
 }
 
 const ACTIVE = new Set<Status>(["queued", "running"])
@@ -137,6 +141,7 @@ export function group(state: State): Thread[] {
       usage: threadUsage(items),
       when: last.finishedAt || last.startedAt || last.at,
       project: items[0].project || "",
+      workbench: !!state.meta?.[id]?.workbench,
     }
   }).sort((a, b) => String(b.when).localeCompare(String(a.when)))
 }

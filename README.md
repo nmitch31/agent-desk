@@ -185,6 +185,21 @@ A conversation keeps one session per provider, so switching back and forth resum
 OpenAI runs are sandboxed by Codex rather than by Claude Code's permission rules: `acceptEdits` and `auto` let a run write inside the working folder with no network (`auto` also sends anything beyond that to Codex's automatic approval review), and `bypassPermissions` removes the sandbox.
 Codex reports tokens and context but no dollar cost, so those replies show no cost.
 
+### Runs started by other programs (a review workbench)
+
+A program on the same computer can hand the desk its agent runs, so they show live in a conversation and can be added to while they work.
+It sends `X-Desk-Runner: <token>`, where the token is in `data/runner-token` (made on first start; the page never sees it):
+
+| Call | What it does |
+|---|---|
+| `POST /api/run` `{text, model, project, thread, profile, title, workbench}` | Queues a Claude message under the profile's own rules; `thread` resumes that conversation (or names a new one). |
+| `GET /api/run/<id>` | Its status, error, context size and the last turn's result fields (`structured_output`, `is_error`, `api_error_status`, ...). |
+| `POST /api/run/stop` `{id}` | Stops it. |
+| `POST /api/workbench/register` `{url, token, month, label, project}` | A workbench on `127.0.0.1` checks in (every few seconds); the page then lists its items and passes its button clicks through `/api/workbench/choose`. |
+
+A **profile** sets the run's permission mode (never `bypassPermissions`), `allowedTools`, `disallowedTools`, `addDirs`, `cwd`, `env`, `maxBudgetUsd`, `jsonSchema`, `systemPrompt` and `timeoutMinutes`, and uses nothing from the desk's own settings or rules. A `readOnly` profile does not count toward its project's one-at-a-time limit.
+The page shows `workbench.shown` instead of the full prompt, and a structured answer as readable text.
+
 ## Run it all the time
 
 The point is a computer that keeps working while you are away from it.

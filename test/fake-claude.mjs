@@ -18,11 +18,28 @@ const resumed = args.includes("--resume") ? "resumed" : "new"
 function finish(prompt, answer) {
   const system = flag("--append-system-prompt") || ""
   const where = `ran in ${basename(process.cwd())}; ${system.includes("This conversation is for the project") ? `told about ${/project "([^"]+)"/.exec(system)[1]}` : "no project"}`
-  const text = prompt.includes("fail") ? "It broke." : `Done (${resumed}): ${answer}\n\nSee https://example.com/pr/1.\n\n${where}\n\n## What you need to do\n- Approve the PR\n- Sign in to the dashboard`
-  out({ type: "result", subtype: "success", is_error: prompt.includes("fail"), result: text, num_turns: 2, duration_ms: 1500,
+  const text = cue(prompt).includes("fail") ? "It broke." : `Done (${resumed}): ${answer}\n\nSee https://example.com/pr/1.\n\n${where}\n\n## What you need to do\n- Approve the PR\n- Sign in to the dashboard`
+  out({ type: "result", subtype: "success", is_error: cue(prompt).includes("fail"), result: text, num_turns: 2, duration_ms: 1500,
     total_cost_usd: 0.05, usage: { input_tokens: 200, output_tokens: 40 }, modelUsage: { [model]: { contextWindow: 200000 } },
-    permission_denials: prompt.includes("refuse") ? [{ tool_name: "Bash", tool_input: { command: "rm -rf x" } }] : [] })
+    permission_denials: cue(prompt).includes("refuse") ? [{ tool_name: "Bash", tool_input: { command: "rm -rf x" } }] : [],
+    // With --json-schema (a profile run), the structured answer reports what the run was started with, or is the
+    // JSON file FAKE_STRUCTURED names (a stand-in for the workbench agent's real answer).
+    ...(args.includes("--json-schema") ? { structured_output: process.env.FAKE_STRUCTURED ? JSON.parse(readFileSync(process.env.FAKE_STRUCTURED, "utf8")) : {
+      prompt: prompt.trim(), mode: flag("--permission-mode"), allowed: list("--allowedTools"), denied: list("--disallowedTools"),
+      dirs: list("--add-dir"), budget: flag("--max-budget-usd"), settings: args.includes("--settings"), system: system || null,
+      cwd: basename(process.cwd()), env: process.env.WEBSITE_AGENT || null, resumed } } : {}) })
 }
+
+// A flag's values, up to the next flag (as the real CLI reads --allowedTools a b c).
+function list(name) {
+  const i = args.indexOf(name)
+  if (i < 0) return []
+  const end = args.findIndex((a, j) => j > i && a.startsWith("--"))
+  return args.slice(i + 1, end < 0 ? undefined : end)
+}
+
+// Standing in for the workbench agent (FAKE_STRUCTURED), its long real prompt is not read for the cue words above.
+const cue = (prompt) => (process.env.FAKE_STRUCTURED ? "" : prompt)
 
 function run(prompt) {
   out({ type: "system", subtype: "init", model })
@@ -33,7 +50,7 @@ function run(prompt) {
   out({ type: "assistant", message: { id: "m1", model, usage: { input_tokens: 100, cache_read_input_tokens: 900, output_tokens: 20 },
     content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls", description: "List files" } }] } })
   out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "a.txt\nb.txt" }] } })
-  if (prompt.includes("subagent")) {
+  if (cue(prompt).includes("subagent")) {
     out({ type: "assistant", message: { id: "m2", model, content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "Look around", prompt: "Find the config", subagent_type: "Explore" } }] } })
     out({ type: "user", parent_tool_use_id: "a1", message: { role: "user", content: "Find the config" } })
     out({ type: "assistant", parent_tool_use_id: "a1", message: { id: "s1", model, content: [{ type: "text", text: "Searching for it." }] } })
@@ -41,9 +58,9 @@ function run(prompt) {
     out({ type: "user", parent_tool_use_id: "a1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "g1", content: "app.json" }] } })
     out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "a1", content: [{ type: "text", text: "It is in app.json" }] }] } })
   }
-  if (prompt.includes("die")) process.exit(3)
-  if (prompt.includes("sleep")) return setInterval(() => {}, 1000)
-  if (prompt.includes("steer")) { waiting = (added) => finish(prompt, `${prompt.trim()} + ${added}`); return }
+  if (cue(prompt).includes("die")) process.exit(3)
+  if (cue(prompt).includes("sleep")) return setInterval(() => {}, 1000)
+  if (cue(prompt).includes("steer")) { waiting = (added) => finish(prompt, `${prompt.trim()} + ${added}`); return }
   finish(prompt, prompt.trim())
 }
 
