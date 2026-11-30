@@ -1,6 +1,6 @@
 // The message box, the model picker and the conversation's actions next to Send.
 import { useEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react"
-import { Archive, ArchiveRestore, ArrowUp, ImagePlus, Keyboard, Play, ShieldPlus, X } from "lucide-react"
+import { Archive, ArchiveRestore, ArrowUp, Flag, ImagePlus, Keyboard, Play, ShieldPlus, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
@@ -8,7 +8,7 @@ import { local, type State, type Thread } from "@/shared/desk"
 import { archive, flash as showFlash, saveAutoCodex, saveModel, saveStyle } from "@/shared/actions"
 import { cn } from "@/lib/utils"
 import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
-import { lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
+import { endOf, lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
 import { PermissionPanel } from "./Permission"
 import Select10 from "./ui/select-10"
 import Textarea14 from "./ui/textarea-14"
@@ -55,7 +55,7 @@ function AutoCodexSwitch({ state }: { state: State }) {
   )
 }
 
-export function Composer({ t, state, text, setText, model, setModel, project, setProject, flash, boxRef, onSend, sending, onArchived, pics, setPics, onStart }: {
+export function Composer({ t, state, text, setText, model, setModel, project, setProject, flash, boxRef, onSend, sending, onArchived, pics, setPics, onStart, onEnd }: {
   t: Thread | null
   state: State
   text: string
@@ -72,6 +72,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
   pics: Pic[]
   setPics: (p: Pic[]) => void
   onStart: () => void // sends the project's starter (Start project, /start)
+  onEnd: () => void // sends the conversation's closer (End session, /end)
 }) {
   const last = t ? lastModelRun(t) : undefined
   const switched = !!last && (last.provider || "claude") !== (state.providers[model] || "claude")
@@ -201,6 +202,12 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
           <Button type="button" variant="outline" size="xs" className="gap-1 rounded-full" disabled={sending}
             title={`Sends: "${startOf(state, project)}"`} onClick={onStart}>
             <Play className="size-3.5" /> Start project
+          </Button>
+        )}
+        {t && !t.workbench && endOf(state, t.project) && (
+          <Button type="button" variant="outline" size="xs" className="gap-1 rounded-full" disabled={sending || t.active}
+            title={t.active ? "Wait for the working reply to finish first." : `Sends: "${endOf(state, t.project)}"`} onClick={onEnd}>
+            <Flag className="size-3.5" /> End session
           </Button>
         )}
         <ModeSwitch state={state} />

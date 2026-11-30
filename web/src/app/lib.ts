@@ -70,6 +70,9 @@ export const modelName = (models: Record<string, string>, key: string) => models
 // The project's starter text (Start project, /start), or "" without a project.
 export const startOf = (state: { projects: { id: string; missing?: boolean; start: string }[] }, project: string) => state.projects.find((p) => p.id === project && !p.missing)?.start || ""
 
+// The closer End session (and /end) sends in a conversation: its project's own end text, else the standard one.
+export const endOf = (state: { projects: { id: string; end: string }[]; endText: string }, project: string) => state.projects.find((p) => p.id === project)?.end || state.endText || ""
+
 export const projectName = (projects: { id: string; name: string }[], id: string) => projects.find((p) => p.id === id)?.name || ""
 
 // The project picker's choices: no project, then every project (a missing folder is marked).

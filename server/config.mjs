@@ -86,6 +86,10 @@ export function loadConfig(env = process.env) {
 // The standard starter for a project: connect, read its memory, and bring the local copy up to date.
 export const startText = (p) => p.start || `Connect to the ${p.name} project and read the memory files. Pull from origin so local is up to date.`
 
+// The standard closer (End session, /end): the user's own end-of-session message in the terminal.
+export const END_TEXT = "Update any memory files that need updating and prepare to close session, we will end here"
+export const endText = (p) => p?.end || END_TEXT
+
 export function loadProjects(file) {
   if (!existsSync(file)) return []
   let list
@@ -107,6 +111,8 @@ export function loadProjects(file) {
       notes: p.notes ? String(p.notes) : "",
       // What the page's Start project button (and /start) sends; empty = the standard starter (startText).
       start: p.start ? String(p.start).trim().slice(0, 4000) : "",
+      // What End session (and /end) sends in this project's conversations; empty = the standard closer (endText).
+      end: p.end ? String(p.end).trim().slice(0, 4000) : "",
     }
   })
 }

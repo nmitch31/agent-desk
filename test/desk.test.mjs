@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
 import { otherCodexHooks } from "../server/codex-hooks.mjs"
-import { loadConfig, loadProjects, startText } from "../server/config.mjs"
+import { END_TEXT, endText, loadConfig, loadProjects, startText } from "../server/config.mjs"
 import { resetTime, structuredText } from "../server/desk.mjs"
 import { createDesk } from "../server/index.mjs"
 import { addPermissions, confirmKind } from "../server/permissions.mjs"
@@ -232,6 +232,8 @@ describe("desk end to end with a fake claude", () => {
     const full = await (await fetch(`${base}/api/request/${b.id}`)).json()
     assert.match(full.result, /ran in alpha; told about Alpha/)
     assert.equal((await state()).projects.find((p) => p.id === "alpha").start, "Connect to the Alpha project and read the memory files. Pull from origin so local is up to date.")
+    assert.equal((await state()).projects.find((p) => p.id === "alpha").end, "Update any memory files that need updating and prepare to close session, we will end here")
+    assert.equal((await state()).endText, "Update any memory files that need updating and prepare to close session, we will end here")
 
     // A follow-up stays in the conversation's project, whatever project it names.
     const f = await (await post("/api/send", { text: "follow up", model: "opus", thread: b.thread, project: "ghost" })).json()
@@ -687,6 +689,10 @@ describe("config", () => {
     const [a, b] = loadProjects(join(dir, "p.json"))
     assert.equal(startText(a), "Connect to the Alpha project and read the memory files. Pull from origin so local is up to date.")
     assert.equal(startText(b), "Connect to Beta, check out dev and pull.")
+    assert.equal(endText(a), "Update any memory files that need updating and prepare to close session, we will end here")
+    assert.equal(endText(undefined), END_TEXT) // a conversation without a project
+    const [, c] = loadProjects((writeFileSync(join(dir, "q.json"), JSON.stringify([{ id: "a", path: dir }, { id: "c", path: dir, end: " Log the editor saves, then close. " }])), join(dir, "q.json")))
+    assert.equal(endText(c), "Log the editor saves, then close.")
     rmSync(dir, { recursive: true, force: true })
   })
 

@@ -62,7 +62,7 @@ export interface Request {
   run?: { kind?: string; readOnly?: boolean } // a run another program started under its own rules (the workbench's Discuss / Implement / Adjust)
 }
 
-export interface Project { id: string; name: string; path: string; maxRunning: number; missing?: boolean; start: string } // start: the Start project text
+export interface Project { id: string; name: string; path: string; maxRunning: number; missing?: boolean; start: string; end: string } // start / end: the Start project and End session texts
 
 // stepFrom is the index of steps[0] in the run's whole transcript.
 export interface Detail extends Request { steps?: Step[]; stepFrom?: number; stepCount?: number; draft?: string; stderr?: string }
@@ -110,6 +110,7 @@ export interface State {
   commands: Record<string, string[]> // the slash commands Claude offered, per project ("" = none)
   codex: string | null // the Codex model for second opinions and taking over (null: Codex is not set up)
   projects: Project[]
+  endText: string // End session's standard closer, for a conversation without a project
   meta: Record<string, { workbench?: { month: string; item: string }; handoverFrom?: string; handoverTo?: string }> // per conversation
   workbench: { online: boolean; month?: string; label?: string; project?: string }
 }

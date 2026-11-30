@@ -149,6 +149,7 @@ A new conversation picks its project under the message box; its follow-ups stay 
 | `addDirs` | Extra folders its Claude runs may use (`--add-dir`) |
 | `notes` | Extra instructions for every run in the project |
 | `start` | What **Start project** (or `/start`) sends to begin a conversation; default: "Connect to the <name> project and read the memory files. Pull from origin so local is up to date." |
+| `end` | What **End session** (or `/end`) sends in one of its conversations to close the work; default: "Update any memory files that need updating and prepare to close session, we will end here" (also used in conversations without a project) |
 
 ### Permissions
 

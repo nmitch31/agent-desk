@@ -9,7 +9,7 @@ import { join } from "node:path"
 
 import { otherCodexHooks } from "./codex-hooks.mjs"
 import { deskSettingsFile } from "./permissions.mjs"
-import { startText } from "./config.mjs"
+import { END_TEXT, endText, startText } from "./config.mjs"
 import { killTree, resolveCommand } from "./platform.mjs"
 import { codexContext, linksFrom, modelLabel, needsFromReply, readProgress, ruleFor, short, toolDetail } from "./progress.mjs"
 
@@ -969,7 +969,8 @@ export class Desk {
       chosenModel: this.chosenModel(), style: s.style === "handoff" ? "handoff" : "careful",
       autoCodex: s.autoCodex !== false, claudeLimit: this.limitUntil(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
-      projects: (this.config.projects || []).map((p) => ({ id: p.id, name: p.name, path: p.path, maxRunning: p.maxRunning, missing: p.missing, start: startText(p) })),
+      projects: (this.config.projects || []).map((p) => ({ id: p.id, name: p.name, path: p.path, maxRunning: p.maxRunning, missing: p.missing, start: startText(p), end: endText(p) })),
+      endText: END_TEXT, // End session in a conversation without a project
     }
   }
 

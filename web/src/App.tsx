@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { filterThreads, isActive, useDesk, type Filter, type State, type Thread } from "@/shared/desk"
 import { flash as showFlash, saveModel, saveTitle, sendMessage } from "@/shared/actions"
 import type { Pic } from "./app/attach"
-import { startOf } from "./app/lib"
+import { endOf, startOf } from "./app/lib"
 import { Composer } from "./app/Composer"
 import { Conversation } from "./app/Conversation"
 import { IDEAS } from "./app/lib"
@@ -181,7 +181,7 @@ export default function App() {
     const sentFrom = current
     const done = () => { if (override === undefined) { saveDraft(sentFrom, ""); setTextState("") } }
     // The few commands the page handles itself, as the terminal does for its own window.
-    const cmd = /^\/(clear|new|model|rename|start)(?:\s+([\s\S]*))?$/.exec(body)
+    const cmd = /^\/(clear|new|model|rename|start|end)(?:\s+([\s\S]*))?$/.exec(body)
     if (cmd && !pics.length) {
       const arg = (cmd[2] || "").trim()
       if (cmd[1] === "start") {
@@ -189,6 +189,12 @@ export default function App() {
         if (!starter) { showFlash(t ? "This conversation has no project to start." : "Pick a project first, then /start."); return }
         done()
         return send(starter)
+      }
+      if (cmd[1] === "end") {
+        if (!t) { showFlash("End session works in a conversation."); return }
+        if (t.workbench) { showFlash("A workbench item's conversation takes turns only from its card."); return }
+        done()
+        return send(endOf(state, t.project))
       }
       if (cmd[1] === "clear" || cmd[1] === "new") { done(); startNew(); showFlash("New conversation."); return }
       if (cmd[1] === "model") {
@@ -219,7 +225,7 @@ export default function App() {
   const composer = (
     <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={setModelPick} project={project} setProject={setNewProject}
       flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
-      onStart={() => void send(startOf(state, project))} />
+      onStart={() => void send(startOf(state, project))} onEnd={() => t && void send(endOf(state, t.project))} />
   )
   const startNew = () => { select(null); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
 

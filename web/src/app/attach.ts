@@ -29,6 +29,7 @@ export async function readPics(files: File[], have: number): Promise<{ pics: Pic
 // Commands the desk itself handles (they change the page, as in the terminal); the rest go to Claude as typed.
 export const PAGE_COMMANDS: Record<string, string> = {
   start: "Start the project: read its memory and pull from origin (the project's starter)",
+  end: "End the session: update the memory files and prepare to close (the project's closer)",
   clear: "Start a new conversation (the page's /clear)",
   new: "Start a new conversation",
   model: "Switch the model, e.g. /model opus",

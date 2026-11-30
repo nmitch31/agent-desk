@@ -8,7 +8,8 @@
       "maxRunning": 1,
       "addDirs": [],
       "notes": "Work on the dev branch, never main.",
-      "start": "Connect to the My website project and read the memory files. Check out dev and pull from origin so local is up to date."
+      "start": "Connect to the My website project and read the memory files. Check out dev and pull from origin so local is up to date.",
+      "end": "Update any memory files that need updating and prepare to close session, we will end here. Commit and push dev first."
     },
     {
       "id": "research",
