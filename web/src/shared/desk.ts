@@ -55,6 +55,7 @@ export interface Request {
   auto?: boolean // an overflow the Auto Codex switch started (no click)
   from?: string
   limited?: boolean // this Claude reply was stopped by the usage limit
+  suggestion?: string // the follow-up prompt Claude predicts next (Tab in an empty message box fills it in)
   overflowed?: string // id of the Codex message that took this one over
   switched?: { from: string; until: string } // sent to Claude, answered by Codex because Claude was at its limit until `until`
   hookSkipped?: string[] // a Codex run in Careful mode that got no permission cards: other Codex hooks were found (these)

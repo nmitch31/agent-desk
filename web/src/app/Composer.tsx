@@ -84,6 +84,10 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
     window.addEventListener("desk-permission", on)
     return () => window.removeEventListener("desk-permission", on)
   }, [])
+  // Claude's suggested follow-up for the conversation's finished latest reply, as in the terminal: shown in the empty
+  // box, Tab fills it in (then edit or send it). Gone once you type, or once anything newer is sent.
+  const suggestion = t && !t.workbench && !t.active && t.last.status === "done" ? t.last.suggestion || "" : ""
+  const useSuggestion = () => { setText(suggestion); boxRef.current?.focus() }
   const send = () => { if ((text.trim() || pics.length) && !sending) onSend() }
   const canSend = (!!text.trim() || pics.length > 0) && !sending
 
@@ -121,6 +125,12 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
         </label>
         {t?.project && <span className="rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-violet-800 dark:text-violet-200">{projectName(state.projects, t.project) || t.project}</span>}
         {modelNote && <span className="text-amber-700 dark:text-amber-400">{modelNote}</span>}
+        {suggestion && !text && (
+          <button type="button" onClick={useSuggestion} title="Fill the box with Claude's suggested follow-up (or press Tab)"
+            className="max-w-full truncate rounded-full border bg-muted/60 px-2 py-0.5 text-left text-muted-foreground hover:text-foreground">
+            Suggested: <span className="font-medium text-foreground">{suggestion}</span> <kbd className="ml-1 rounded border px-1 font-mono text-[10px]">Tab</kbd>
+          </button>
+        )}
         {state.claudeLimit && (
           <span className="text-amber-700 dark:text-amber-400">
             Claude is at its usage limit until {local(state.claudeLimit)}{state.autoCodex && state.codex && (state.providers[model] || "claude") === "claude" && !t?.workbench ? ": this goes to Codex." : "."}
@@ -162,9 +172,10 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
           value={text}
           maxLength={20000}
           onChange={(e) => setText(e.target.value)}
-          placeholder={steer ? "Correct it, add a detail, or change the plan while it works." : "Hand off a task or ask a question. It keeps working after you close this page."}
+          placeholder={steer ? "Correct it, add a detail, or change the plan while it works." : suggestion ? `${suggestion}   (Tab to use)` : "Hand off a task or ask a question. It keeps working after you close this page."}
           onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); void addFiles(files) } }}
           onKeyDown={(e) => {
+            if (e.key === "Tab" && !e.shiftKey && !text && suggestion) { e.preventDefault(); setText(suggestion); return }
             if (matches.length && !e.nativeEvent.isComposing) {
               if (e.key === "ArrowDown") { e.preventDefault(); setPick((pick + 1) % matches.length); return }
               if (e.key === "ArrowUp") { e.preventDefault(); setPick((pick - 1 + matches.length) % matches.length); return }

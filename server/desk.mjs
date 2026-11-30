@@ -685,7 +685,7 @@ export class Desk {
     // Input stays open as stream-json so messages can be added while it works; --replay-user-messages echoes each one
     // back, which tells the desk the run has read it (and puts it in the transcript where it landed).
     const args = ["-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages",
-      "--verbose", "--include-partial-messages",
+      "--verbose", "--include-partial-messages", "--prompt-suggestions",
       "--permission-mode", this.config.permissionMode, "--append-system-prompt", this.askToken(r) ? `${this.systemPrompt(r)}\n\n${ASK_NOTE}` : this.systemPrompt(r)]
     if (this.config.effort) args.push("--effort", this.config.effort)
     // Rules added from the page for "this desk's runs only" (permissions.mjs).
@@ -796,6 +796,9 @@ export class Desk {
       subagents: p.usage.subagents || undefined, refused: res?.refused?.length ? res.refused.slice(0, 20) : undefined,
       needs: status === "done" ? needsFromReply(text) : undefined, links: linksFrom(text),
       limited: !openai && status === "failed" && hitLimit(res?.raw, text) ? true : undefined,
+      // The follow-up Claude predicts you'll type next (the terminal's Tab suggestion); none on a conversation's first
+      // reply (Claude Code skips it while the prompt cache is cold) or when the next step isn't obvious.
+      suggestion: !openai && status === "done" && p.suggestion ? p.suggestion : undefined,
     }
     this.store.update(r.id, patch)
     // Claude's usage limit: remember when it resets (any Claude run, workbench ones too: the limit is the account's), and

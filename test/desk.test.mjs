@@ -434,6 +434,16 @@ describe("desk end to end with a fake claude", () => {
     await post("/api/autocodex", { on: true })
   })
 
+  it("keeps Claude's suggested follow-up on its reply (the terminal's Tab suggestion)", async () => {
+    const find = (s, id) => s.requests.find((r) => r.id === id)
+    const a = await (await post("/api/send", { text: "suggestme a next step", model: "sonnet" })).json()
+    let s = await until((s) => find(s, a.id)?.status === "done")
+    assert.equal(find(s, a.id).suggestion, "run the tests")
+    const b = await (await post("/api/send", { text: "something else", model: "sonnet", thread: a.thread })).json()
+    s = await until((s) => find(s, b.id)?.status === "done")
+    assert.equal(find(s, b.id).suggestion, undefined) // a newer reply without one shows none
+  })
+
   it("starts a fresh conversation from a handover", async () => {
     const find = (s, id) => s.requests.find((r) => r.id === id)
     const a = await (await post("/api/send", { text: "plan the big feature", model: "sonnet", project: "alpha" })).json()

@@ -19,6 +19,8 @@ const out = (e) => process.stdout.write(`${JSON.stringify({ session_id: session,
 const resumed = args.includes("--resume") ? "resumed" : "new"
 
 function finish(prompt, answer) {
+  // --prompt-suggestions: the CLI sends the predicted next prompt after the result.
+  if (args.includes("--prompt-suggestions") && cue(prompt).includes("suggestme")) suggest = true
   const system = flag("--append-system-prompt") || ""
   const where = `ran in ${basename(process.cwd())}; ${system.includes("This conversation is for the project") ? `told about ${/project "([^"]+)"/.exec(system)[1]}` : "no project"}; ${system.includes("hand-off mode") ? "hand-off" : "with me"}; ${args.includes("--mcp-config") ? "desk tools" : "no desk tools"}${args.includes("NotebookEdit") ? "; writing tools denied" : ""}`
   const limit = cue(prompt).includes("overlimit") // the plan's usage limit stops it
@@ -111,4 +113,5 @@ lines.on("line", (line) => {
   out({ type: "user", isReplay: true, message: { role: "user", content: text } })
   if (first) { first = false; run(text) } else if (waiting) { const w = waiting; waiting = null; w(text) }
 })
-lines.on("close", () => process.exit(0))
+let suggest = false
+lines.on("close", () => { if (suggest) out({ type: "prompt_suggestion", suggestion: "run the tests", uuid: "s1" }); process.exit(0) })

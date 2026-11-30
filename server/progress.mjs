@@ -97,6 +97,7 @@ export class Progress {
     this.resultAfterEcho = false // the newest event of note is a result, not a message still being answered
     this.localOut = "" // a built-in command's own output (/compact, /context...), which has no model reply
     this.commands = null // the slash commands this run offers (its init event)
+    this.suggestion = "" // the predicted next prompt Claude sent after its last turn (--prompt-suggestions)
   }
 
   feed(line) {
@@ -149,6 +150,8 @@ export class Progress {
           }
         }
       }
+    } else if (kind === "prompt_suggestion") {
+      this.suggestion = String(event.suggestion || "").trim().slice(0, 500)
     } else if (kind === "user" && event.parent_tool_use_id) {
       // Inside a subagent: only its tool results matter (its opening message is the Agent step's prompt).
       this.attachResults(event.message?.content)
@@ -162,6 +165,7 @@ export class Progress {
         // A message from the person: the first is the request itself, later ones were sent into the running reply.
         this.echoes++
         this.resultAfterEcho = false
+        this.suggestion = "" // a suggestion answers the turn before this message
         const text = typeof content === "string" ? content : resultText(content)
         if (this.echoes > 1 && text.trim()) this.steps.push({ user: clip(text.trim(), SAY_KEEP) })
       } else this.attachResults(content)
@@ -288,6 +292,7 @@ export class Progress {
       answered: this.resultAfterEcho,
       localOut: this.localOut,
       commands: this.commands,
+      suggestion: this.suggestion,
       usage: {
         modelId: this.modelId, contextTokens: this.contextTokens, contextWindow: this.contextWindow,
         tokens, outputTokens, browserCalls: this.browserCalls, subagents: this.subagents,
