@@ -356,6 +356,15 @@ function Paused({ p, id, busy }: { p: WbPaused | null; id: string; busy: boolean
   const at = p.at ? new Date(p.at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : ""
   const why = p.stopped ? "You stopped it in the desk." : p.reason ? `Resuming it didn't work (${p.reason.slice(0, 300)}), so the work is set aside again.`
     : `The Claude usage limit was reached${p.resets ? ` (it resets ${p.resets})` : ""}${at ? `, ${at}` : ""}.`
+  if (p.kind === "log") return (
+    <div className="mt-3 rounded-xl bg-amber-500/10 p-3 text-[13px] text-amber-950 dark:text-amber-100">
+      <b>Approval paused while writing the Full Update Log entry.</b> {why} Nothing was changed: the change is still waiting, with no entry yet.
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Btn tone="go" disabled={busy} onClick={() => void wbChoose(id, "resume")}>Write the entry again</Btn>
+      </div>
+      <p className="mt-1.5 text-xs opacity-80">This approves the change once the entry is written. You can also Adjust or Undo it instead.</p>
+    </div>
+  )
   return (
     <div className="mt-3 rounded-xl bg-amber-500/10 p-3 text-[13px] text-amber-950 dark:text-amber-100">
       <b>{fix ? "Adjustment paused" : "Paused partway through"}.</b> {why} Nothing was pushed: the unfinished work is set aside safely.

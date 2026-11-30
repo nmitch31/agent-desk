@@ -13,7 +13,7 @@ export interface WbIndex {
   group: "open" | "ongoing" | "done"; own_group: "open" | "ongoing" | "done"; family: string; family_title: string; step: number; steps: number
 }
 export interface WbShot { path: string; device: string; live?: string; preview?: string; error?: string }
-export interface WbPaused { kind: "fix" | "implement"; feedback: string; at: string; resets: string; reason: string; stopped?: boolean }
+export interface WbPaused { kind: "fix" | "implement" | "log";feedback: string; at: string; resets: string; reason: string; stopped?: boolean }
 export interface WbLater { when: string; what: string }
 export interface WbBuilt {
   steps: { sha: string; subject: string; feedback: string; note: string }[]
