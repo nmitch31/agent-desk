@@ -140,6 +140,12 @@ function Header({ t, onBack }: { t: Thread; onBack: () => void }) {
           trigger={<Button variant="outline" size="xs" className="shrink-0 gap-1 rounded-full" title="Rename this conversation"><Pencil className="size-3" /> Rename</Button>}
         />
       </div>
+      {(t.handoverFrom || t.handoverTo) && (
+        <div className="mt-1 flex flex-wrap gap-x-4 text-xs">
+          {t.handoverFrom && <a href={`#${t.handoverFrom}`} className="font-medium text-sky-700 hover:underline dark:text-sky-300">← Started from a handover of an earlier conversation</a>}
+          {t.handoverTo && <a href={`#${t.handoverTo}`} className="font-medium text-sky-700 hover:underline dark:text-sky-300">Continued in a fresh conversation →</a>}
+        </div>
+      )}
       {(u.tokens > 0 || u.ctx > 0 || u.cost > 0 || hasLinks) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {u.model && <span className="font-semibold text-foreground">{u.model}</span>}

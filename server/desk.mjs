@@ -36,7 +36,37 @@ function hitLimit(raw, text) {
   return !!raw && (raw.api_error === "usage_limit_reached" || raw.api_error_status === 429 || LIMIT_RE.test(String(raw.result || ""))) || LIMIT_RE.test(String(text || ""))
 }
 
+// When the limit resets, from Claude's message ("resets 3pm", "resets 3:40pm (America/New_York)", "resets Dec 2, 5am"),
+// read as this computer's local time: the next such moment after `from`. null when the message names no time.
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+export function resetTime(text, from = new Date()) {
+  const m = /resets\s+(?:on\s+)?(?:([a-z]{3,9})\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(String(text || ""))
+  if (!m) return null
+  const d = new Date(from)
+  d.setHours((Number(m[3]) % 12) + (m[5].toLowerCase() === "pm" ? 12 : 0), Number(m[4] || 0), 0, 0)
+  const month = m[1] ? MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) : -1
+  if (month >= 0) {
+    d.setMonth(month, Number(m[2]))
+    if (d <= from) d.setFullYear(d.getFullYear() + 1)
+  } else if (d <= from) d.setDate(d.getDate() + 1)
+  return d
+}
+
+// "Start fresh with a handover": the conversation's current model writes this, changing nothing; a new conversation
+// in the same project starts from it (it waits for the user's first message, which is sent with the handover).
+const HANDOVER_PROMPT = `Write a handover so a fresh conversation can carry on this work without this one. Do not change, create or commit anything, and do not run commands: just write it from what you know.
+
+Use these headings, briefly (about 300-600 words in all):
+1. **Goal**: what the user is trying to get done.
+2. **Done so far**: what was changed (files, commits, pushed or not), and what was checked or tested.
+3. **Decisions**: what the user decided or approved and why, and anything they rejected (so it is not proposed again).
+4. **Open**: what is unfinished, waiting on the user, or uncertain.
+5. **Next step**: the very next thing to do.
+6. **Read first**: the files and memory notes the next conversation should read before changing anything.`
+const HANDOVER_SHOWN = "Write a handover for a fresh conversation (nothing is changed)."
+
 const now = () => new Date().toISOString()
+const clock = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })
 const isActive = (r) => r.status === "queued" || r.status === "running"
 
 function alive(pid) {
@@ -191,7 +221,68 @@ export class Desk {
     const saved = this.saveImages(id, pics.list)
     this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(this.handoff() ? { style: "handoff" } : {}), ...(where ? { project: where } : {}) })
     this.pump()
-    return { ok: true, id, thread: threadId }
+    const r = this.store.find(id)
+    return { ok: true, id, thread: threadId, ...(r?.switched ? { message: `Claude is at its usage limit${r.switched.until ? ` until ${clock(r.switched.until)}` : ""}, so Codex answers this one.` } : {}) }
+  }
+
+  // ---- Automatic switch to Codex while Claude is at its usage limit (the page's Auto Codex switch, on by default) ----
+  autoCodex() { return this.store.state.autoCodex !== false && !!this.config.codexModel }
+
+  setAutoCodex(on) {
+    this.store.state.autoCodex = !!on
+    this.store.save()
+    return { ok: true, message: on ? "Auto Codex on: when Claude hits its usage limit, Codex takes over the stopped reply and answers new messages until the limit resets." : "Auto Codex off: a reply stopped by Claude's limit waits for your Continue with Codex click." }
+  }
+
+  // The known reset time of Claude's limit, while it is still ahead (else null).
+  limitUntil() {
+    const until = this.store.state.claudeLimit?.until
+    return until && Date.parse(until) > Date.now() ? until : null
+  }
+
+  // Just before a queued page message starts: while Claude's limit is known to last, a message for Claude goes to Codex
+  // instead (tagged, so the page shows why). Not workbench turns (profile runs) or Codex's own runs. With no known reset
+  // time, Claude is tried first, and a reply it cannot give is taken over (see settle).
+  reroute(r) {
+    if (r.profile || this.providerOf(r) !== "claude" || !this.autoCodex() || this.store.state.meta[r.thread]?.workbench) return
+    const until = this.limitUntil()
+    if (!until) return
+    this.store.update(r.id, { switched: { from: r.model, until }, model: this.config.codexModel, provider: "openai" })
+  }
+
+  // ---- Start fresh with a handover ----
+  handover({ thread }) {
+    const id0 = String(thread || "")
+    const items = this.store.thread(id0)
+    if (!items.length) return { ok: false, message: "That conversation no longer exists." }
+    const meta = this.store.state.meta[id0] || {}
+    if (meta.workbench) return { ok: false, message: "A workbench item's conversation starts a new part by itself when it gets long." }
+    if (meta.handoverTo) return { ok: false, message: "This conversation was already handed over." }
+    if (items.some(isActive)) return { ok: false, message: "Wait for the working reply to finish first." }
+    const last = [...items].reverse().find((x) => x.status === "done" && x.kind !== "handover")
+    if (!last) return { ok: false, message: "There is no finished reply to hand over yet." }
+    const id = randomBytes(6).toString("hex")
+    this.store.add({ id, thread: id0, text: HANDOVER_PROMPT, shown: HANDOVER_SHOWN, kind: "handover", readOnly: true, model: last.model,
+      provider: this.providerOf(last), at: now(), status: "queued", ...(last.project ? { project: last.project } : {}) })
+    this.pump()
+    return { ok: true, id, thread: id0, message: "Writing the handover. The fresh conversation appears in the list when it's ready." }
+  }
+
+  // The handover is written: a new conversation in the same project holds it (as a finished first message, so the
+  // user's first message is sent with it), the two are linked, and the old one is archived.
+  startFromHandover(r, text) {
+    const s = this.store.state
+    const old = r.thread
+    const fresh = randomUUID()
+    const title = s.titles[old] || short(this.store.thread(old)[0].text, 60)
+    this.store.add({ id: randomBytes(6).toString("hex"), thread: fresh, kind: "handover", text: `Handover from “${title}”`, result: text,
+      status: "done", model: r.model, provider: this.providerOf(r), modelLabel: r.modelLabel, at: now(), finishedAt: now(), from: old,
+      ...(r.project ? { project: r.project } : {}) })
+    s.titles[fresh] = short(`${title.replace(/ \(continued\)$/, "")} (continued)`, 160)
+    s.meta[fresh] = { ...s.meta[fresh], handoverFrom: old }
+    s.meta[old] = { ...s.meta[old], handoverTo: fresh }
+    s.archived[old] = now()
+    this.store.save()
   }
 
   // A run another program on this computer asked for (/api/run): a Claude message under its own profile, in a
@@ -245,20 +336,24 @@ export class Desk {
   // Claude hit its usage limit partway through a message: Codex takes it over in the same conversation (it is handed
   // the conversation so far, and checks what is already done before carrying on). Not in a workbench item, whose
   // turns run only under the workbench's own Claude rules.
-  overflow({ id }) {
+  // auto: the Auto Codex switch did it (from settle), not a click. Either way it runs before any message queued behind
+  // the stopped one, and only once per stopped reply.
+  overflow({ id, auto = false }) {
     const r = this.store.find(String(id || ""))
     if (!r) return { ok: false, message: "Unknown message." }
     const model = this.config.codexModel
     if (!model) return { ok: false, message: "Codex is not set up on this computer." }
     if (!r.limited) return { ok: false, message: "That reply was not stopped by the Claude usage limit." }
+    if (r.overflowed) return { ok: false, message: "Codex already took that one over." }
     if (this.store.state.meta[r.thread]?.workbench) return { ok: false, message: "Workbench items wait for Claude: use the item's Resume once the limit resets." }
     const items = this.store.thread(r.thread)
-    if (items.some(isActive)) return { ok: false, message: "This conversation already has a message waiting or working." }
+    if (items.some((x) => x.status === "running")) return { ok: false, message: "This conversation already has a message working." }
     const asked = [r.text, ...(r.steers || []).map((s) => s.text)].join("\n\n(Added while it worked:)\n")
     const text = `Claude stopped at its usage limit partway through the message below. Take it over: first check what is already done (git status, git diff, the files involved) and do not redo it, then finish the task.\n\nThe message:\n${asked}`
     const nid = randomBytes(6).toString("hex")
-    this.store.add({ id: nid, thread: r.thread, text, shown: `Continue with Codex (Claude hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
-      model, provider: "openai", at: now(), status: "queued", ...(this.handoff() ? { style: "handoff" } : {}), ...(r.project ? { project: r.project } : {}) })
+    this.store.insertAfter(r.id, { id: nid, thread: r.thread, text, shown: `${auto ? "Codex took over automatically" : "Continue with Codex"} (Claude hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
+      ...(auto ? { auto: true } : {}), model, provider: "openai", at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.project ? { project: r.project } : {}) })
+    this.store.update(r.id, { overflowed: nid })
     this.pump()
     return { ok: true, id: nid, thread: r.thread, message: "Codex is taking it over." }
   }
@@ -460,6 +555,7 @@ export class Desk {
       // A queued message waits behind any earlier message of its conversation that is still queued.
       busy.add(r.thread)
       if (p && writes(r)) inProject.set(p.id, (inProject.get(p.id) || 0) + 1)
+      this.reroute(r)
       this.start(r)
     }
     this.onChange()
@@ -485,9 +581,16 @@ export class Desk {
     if (unseen.length) {
       const pics = (x) => (x.images?.length ? `\n[${x.images.length} image${x.images.length === 1 ? "" : "s"} attached]` : "")
       const asked = (x) => [x.text + pics(x), ...(x.steers || []).map((s) => s.text + pics(s))].join("\n\n(Added while it worked:)\n")
-      let story = unseen.map((x) => `User:\n${asked(x)}\n\nReply (${x.modelLabel || x.model}):\n${x.result}`).join("\n\n---\n\n")
+      // A conversation started from a handover begins with it (written in the earlier conversation, no session of its own).
+      const told = (x) => (x.kind === "handover" && x.from
+        ? `Handover written at the end of an earlier conversation on this work (by ${x.modelLabel || x.model}):\n${x.result}`
+        : `User:\n${asked(x)}\n\nReply (${x.modelLabel || x.model}):\n${x.result}`)
+      let story = unseen.map(told).join("\n\n---\n\n")
       if (story.length > HANDOVER_KEEP) story = `[earlier messages left out]\n${story.slice(-HANDOVER_KEEP)}`
-      text = `Earlier in this conversation, answered by another model. Treat it as context you already know; do not redo that work.\n\n${story}\n\n---\n\nThe user's new message:\n${r.text}`
+      const lead = unseen[0].kind === "handover" && unseen[0].from && unseen.length === 1
+        ? "This conversation continues earlier work. Treat the handover as context you already know; check the current state (files, git) before relying on it, and do not redo finished work."
+        : "Earlier in this conversation, answered by another model. Treat it as context you already know; do not redo that work."
+      text = `${lead}\n\n${story}\n\n---\n\nThe user's new message:\n${r.text}`
     }
     // Codex has no flag for extra instructions, so a new Codex session reads the desk's rules ahead of the message.
     if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}\n\n---\n\n${text}`
@@ -555,6 +658,8 @@ export class Desk {
       args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: server } }), "--permission-prompt-tool", "mcp__desk__approve")
     }
     for (const dir of this.project(r.project)?.addDirs || []) args.push("--add-dir", dir)
+    // Writing a handover reads nothing new and changes nothing.
+    if (r.kind === "handover") args.push("--disallowedTools", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "Agent")
     args.push(...(resume ? ["--resume", r.thread] : ["--session-id", r.thread]), ...this.config.extraArgs)
     return args
   }
@@ -654,6 +759,19 @@ export class Desk {
       limited: !openai && status === "failed" && hitLimit(res?.raw, text) ? true : undefined,
     }
     this.store.update(r.id, patch)
+    // Claude's usage limit: remember when it resets (any Claude run, workbench ones too: the limit is the account's), and
+    // with Auto Codex let Codex take the stopped page message over. A finished Claude reply means the limit is over.
+    if (patch.limited) {
+      const until = resetTime(text)
+      this.store.state.claudeLimit = { at: now(), until: until ? until.toISOString() : null }
+      this.store.save()
+      // (a stopped handover is not taken over: its button comes back, and Codex can write it)
+      if (!r.profile && r.kind !== "handover" && this.autoCodex() && !this.store.state.meta[r.thread]?.workbench) this.overflow({ id: r.id, auto: true })
+    } else if (!openai && status === "done" && this.store.state.claudeLimit) {
+      delete this.store.state.claudeLimit
+      this.store.save()
+    }
+    if (r.kind === "handover" && status === "done" && text.trim()) this.startFromHandover(this.store.find(r.id), text)
     // The slash commands Claude offers in this project (its skills differ by folder), for the page's / menu.
     if (p.commands?.length) (this.store.state.commands ||= {})[r.project || ""] = p.commands.slice(0, 300)
     if (status === "done" && this.config.autoTitle && !this.store.state.titles[r.thread] && this.store.thread(r.thread)[0].id === r.id) {
@@ -692,7 +810,7 @@ export class Desk {
   // Each normal Claude run gets its own token; the MCP server shows it on /api/ask and /api/ask/wait. Only runs the page
   // started get the server (a profile run keeps exactly its own program's rules), and only once the desk is listening.
   askToken(r) {
-    if (!this.askUrl || (r.profile && !r.profile.ask) || this.providerOf(r) !== "claude" || (!r.profile && r.style === "handoff")) return ""
+    if (!this.askUrl || (r.profile && !r.profile.ask) || this.providerOf(r) !== "claude" || (!r.profile && r.style === "handoff") || r.kind === "handover") return ""
     this.tokens ||= new Map()
     for (const [t, id] of this.tokens) if (id === r.id) return t
     const t = randomBytes(24).toString("hex")
@@ -802,7 +920,8 @@ export class Desk {
     for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
       generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
-      chosenModel: this.chosenModel(), style: s.style === "handoff" ? "handoff" : "careful", timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
+      chosenModel: this.chosenModel(), style: s.style === "handoff" ? "handoff" : "careful",
+      autoCodex: s.autoCodex !== false, claudeLimit: this.limitUntil(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
       projects: (this.config.projects || []).map((p) => ({ id: p.id, name: p.name, path: p.path, maxRunning: p.maxRunning, missing: p.missing, start: startText(p) })),
     }

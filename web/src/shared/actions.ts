@@ -51,4 +51,6 @@ export async function addPermissions(rules: string[], autoMode: string[], kind: 
 export const openPermission = (rule = "") => window.dispatchEvent(new CustomEvent("desk-permission", { detail: rule }))
 export const askReview = (thread: string) => act("/api/review", { thread })
 export const overflowToCodex = (id: string) => act("/api/overflow", { id })
+export const saveAutoCodex = (on: boolean) => act("/api/autocodex", { on })
+export const startHandover = (thread: string) => act("/api/handover", { thread })
 export const stopRequest = (id: string) => act("/api/stop", { id })

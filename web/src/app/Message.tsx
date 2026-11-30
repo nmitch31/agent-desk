@@ -1,10 +1,10 @@
 // One message in the thread: what you asked, then the reply under it (live while it is being written).
 import { useState, type ReactNode } from "react"
-import { Clock, Forward, MessagesSquare, Square, X } from "lucide-react"
+import { Clock, Forward, MessagesSquare, RefreshCcw, Square, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { askReview, openPermission, overflowToCodex, stopRequest } from "@/shared/actions"
+import { askReview, openPermission, overflowToCodex, startHandover, stopRequest } from "@/shared/actions"
 import { ago, duration, fmtTok, local, type Detail, type Request, type Thread } from "@/shared/desk"
 import { queuedWhy, shortTool, stepText } from "./lib"
 import { AskCards } from "./Ask"
@@ -120,7 +120,9 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex }: {
           <span className="font-medium text-foreground">{r.provider === "openai" ? "Codex" : "Claude"}</span>
           {r.style === "handoff" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300" title="Sent in hand-off mode: it did not wait for answers">hand off mode</span>}
           {r.kind === "review" && <span className="rounded-full bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700 dark:text-violet-300">second opinion · read-only</span>}
-          {r.kind === "overflow" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">took over from Claude</span>}
+          {r.kind === "overflow" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">{r.auto ? "took over from Claude automatically" : "took over from Claude"}</span>}
+          {r.switched && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300" title={`Sent to ${r.switched.from}; Claude was at its usage limit until ${local(r.switched.until)}`}>Claude at its limit: Codex answered</span>}
+          {r.kind === "handover" && <span className="rounded-full bg-sky-500/10 px-2 py-0.5 font-medium text-sky-700 dark:text-sky-300">{r.from ? "handover from the earlier conversation" : "handover · nothing changed"}</span>}
           {r.startedAt && <span>started {local(r.startedAt)}</span>}
           {metaBits(r).length > 0 && <span className="text-muted-foreground/90">· {metaBits(r).join(" · ")}</span>}
           <StopButton r={r} />
@@ -147,7 +149,7 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex }: {
         {d?.stderr && r.status === "failed" && (
           <Collapsible1 className="mt-3" title="Error output" contentClassName="max-h-72 overflow-auto font-mono text-xs whitespace-pre-wrap text-red-700 dark:text-red-300">{d.stderr}</Collapsible1>
         )}
-        {latest && codex && <CodexActions t={t} r={r} />}
+        {latest && <ReplyActions t={t} r={r} codex={codex} />}
         {steps.length > 0 && r.status !== "running" && (
           <Collapsible1 className="mt-3" title={`How it got there: ${d?.stepCount ?? steps.length} step${(d?.stepCount ?? steps.length) === 1 ? "" : "s"}`} contentClassName="max-h-[36rem] overflow-auto py-3">
             <Transcript steps={steps} from={d?.stepFrom || 0} />
@@ -158,34 +160,34 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex }: {
   )
 }
 
-// Under the conversation's latest reply: ask Codex for a second opinion on a finished Claude reply, or let Codex take
-// over a message Claude's usage limit stopped (not in a workbench item: its turns wait for Claude and the item's Resume).
-function CodexActions({ t, r }: { t: Thread; r: Request }) {
-  const [sent, setSent] = useState(false)
-  if (r.provider === "openai") return null
-  if (r.status === "done") {
-    return (
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Button type="button" size="xs" variant="outline" disabled={sent} className="gap-1 rounded-full"
-          onClick={() => { setSent(true); void askReview(t.id) }}>
-          <MessagesSquare className="size-3" /> Second opinion from Codex
-        </Button>
-        <span className="text-xs text-muted-foreground">Codex reviews this reply and its changes in a read-only sandbox{t.workbench ? "; the item's next turn sees what it said" : ""}.</span>
-      </div>
-    )
-  }
-  if (r.status === "failed" && r.limited && !t.workbench) {
-    return (
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Button type="button" size="xs" variant="outline" disabled={sent} className="gap-1 rounded-full"
-          onClick={() => { setSent(true); void overflowToCodex(r.id) }}>
-          <Forward className="size-3" /> Continue with Codex
-        </Button>
-        <span className="text-xs text-muted-foreground">Claude hit its usage limit. Codex gets this conversation, checks what is already done and finishes it.</span>
-      </div>
-    )
-  }
-  return null
+// Under the conversation's latest reply: ask Codex for a second opinion on a finished Claude reply; let Codex take over a
+// message Claude's usage limit stopped (not in a workbench item: its turns wait for Claude and the item's Resume; and
+// not once Codex already took it over, e.g. automatically); or start a fresh conversation from a short handover.
+function ReplyActions({ t, r, codex }: { t: Thread; r: Request; codex: string | null }) {
+  const [sent, setSent] = useState("")
+  const claude = r.provider !== "openai"
+  const review = !!codex && claude && r.status === "done" && r.kind !== "handover"
+  const takeover = !!codex && claude && r.status === "failed" && !!r.limited && !t.workbench && !r.overflowed
+  const handover = r.status === "done" && r.kind !== "handover" && !t.workbench && !t.handoverTo && !t.active
+  if (!review && !takeover && !handover) return null
+  const row = (key: string, icon: ReactNode, label: string, act: () => void, note: string) => (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <Button type="button" size="xs" variant="outline" disabled={!!sent} className="gap-1 rounded-full" onClick={() => { setSent(key); act() }}>
+        {icon} {label}
+      </Button>
+      <span className="text-xs text-muted-foreground">{note}</span>
+    </div>
+  )
+  return (
+    <div className="mt-3 flex flex-col gap-2">
+      {review && row("review", <MessagesSquare className="size-3" />, "Second opinion from Codex", () => void askReview(t.id),
+        `Codex reviews this reply and its changes in a read-only sandbox${t.workbench ? "; the item's next turn sees what it said" : ""}.`)}
+      {takeover && row("overflow", <Forward className="size-3" />, "Continue with Codex", () => void overflowToCodex(r.id),
+        "Claude hit its usage limit. Codex gets this conversation, checks what is already done and finishes it.")}
+      {handover && row("handover", <RefreshCcw className="size-3" />, "Start fresh with a handover", () => void startHandover(t.id),
+        "Writes a short handover (goal, what's done, decisions, open items, next step) and starts a new conversation from it; this one is archived. For when the context is getting full.")}
+    </div>
+  )
 }
 
 // A running reply: the step it is on, how much of the time limit it has used, and the text being written.

@@ -49,8 +49,14 @@ export interface Request {
   asking?: Ask[] // questions or permission prompts the running reply is waiting on
   project?: string // id of the project the conversation belongs to
   style?: "handoff" // sent in hand-off mode (no "style": with me)
-  kind?: "review" | "overflow" // a Codex second opinion, or Codex taking over after Claude's usage limit
+  // a Codex second opinion, Codex taking over after Claude's usage limit, or a handover (asked for in the old
+  // conversation; in the new one, its first message holds the handover and `from` names the old conversation)
+  kind?: "review" | "overflow" | "handover"
+  auto?: boolean // an overflow the Auto Codex switch started (no click)
+  from?: string
   limited?: boolean // this Claude reply was stopped by the usage limit
+  overflowed?: string // id of the Codex message that took this one over
+  switched?: { from: string; until: string } // sent to Claude, answered by Codex because Claude was at its limit until `until`
   run?: { kind?: string; readOnly?: boolean } // a run another program started under its own rules (the workbench's Discuss / Implement / Adjust)
 }
 
@@ -92,6 +98,8 @@ export interface State {
   providers: Record<string, "claude" | "openai"> // alias -> which CLI runs it
   chosenModel: string
   style: "careful" | "handoff" // the page's Careful mode / Hand off mode switch
+  autoCodex: boolean // the Auto Codex switch: Codex takes over while Claude is at its usage limit
+  claudeLimit: string | null // when Claude's usage limit resets, while it is known and still ahead
   permission: { confirm: "dialog" | "none" | "unavailable"; scopes: { id: string; label: string; path: string }[] }
   timeoutSeconds: number
   maxParallel: number
@@ -100,7 +108,7 @@ export interface State {
   commands: Record<string, string[]> // the slash commands Claude offered, per project ("" = none)
   codex: string | null // the Codex model for second opinions and taking over (null: Codex is not set up)
   projects: Project[]
-  meta: Record<string, { workbench?: { month: string; item: string } }> // per conversation
+  meta: Record<string, { workbench?: { month: string; item: string }; handoverFrom?: string; handoverTo?: string }> // per conversation
   workbench: { online: boolean; month?: string; label?: string; project?: string }
 }
 
@@ -121,6 +129,8 @@ export interface Thread {
   when: string
   project: string // "" when the conversation has none
   workbench: boolean // a workbench item's conversation (it takes new turns only from the item's card)
+  handoverFrom: string // the conversation this one was started from with a handover ("" if none)
+  handoverTo: string // the conversation this one was handed over to ("" if none)
 }
 
 const ACTIVE = new Set<Status>(["queued", "running"])
@@ -163,6 +173,8 @@ export function group(state: State): Thread[] {
       when: last.finishedAt || last.startedAt || last.at,
       project: items[0].project || "",
       workbench: !!state.meta?.[id]?.workbench,
+      handoverFrom: state.meta?.[id]?.handoverFrom || "",
+      handoverTo: state.meta?.[id]?.handoverTo || "",
     }
   }).sort((a, b) => String(b.when).localeCompare(String(a.when)))
 }

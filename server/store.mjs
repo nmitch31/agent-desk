@@ -27,6 +27,13 @@ export class Store {
   thread(id) { return this.state.requests.filter((r) => r.thread === id) }
 
   add(request) { this.state.requests.push(request); this.save(); return request }
+  // Right after another message (a takeover must run before messages queued behind the one it takes over).
+  insertAfter(id, request) {
+    const at = this.state.requests.findIndex((r) => r.id === id)
+    this.state.requests.splice(at < 0 ? this.state.requests.length : at + 1, 0, request)
+    this.save()
+    return request
+  }
   update(id, patch) {
     const r = this.find(id)
     if (r) { Object.assign(r, patch); this.save() }

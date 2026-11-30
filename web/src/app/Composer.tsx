@@ -4,8 +4,8 @@ import { Archive, ArchiveRestore, ArrowUp, ImagePlus, Keyboard, Play, ShieldPlus
 
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
-import { type State, type Thread } from "@/shared/desk"
-import { archive, flash as showFlash, saveModel, saveStyle } from "@/shared/actions"
+import { local, type State, type Thread } from "@/shared/desk"
+import { archive, flash as showFlash, saveAutoCodex, saveModel, saveStyle } from "@/shared/actions"
 import { cn } from "@/lib/utils"
 import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
 import { lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
@@ -33,6 +33,25 @@ function ModeSwitch({ state }: { state: State }) {
       {opt("careful", "Careful mode", "Careful mode: it reads the rules first and asks you (question cards, live permission prompts) when a decision is yours")}
       {opt("handoff", "Hand off mode", "Hand off mode: same care and safety rules, but it never waits for you; it makes the cautious choice, skips anything that needs your yes, and lists both at the end")}
     </div>
+  )
+}
+
+// Auto Codex: while Claude is at its usage limit, Codex takes over the stopped reply and answers new messages (not
+// workbench items). On by default; saved on the server. Shown only when Codex is set up.
+function AutoCodexSwitch({ state }: { state: State }) {
+  const [pending, setPending] = useState<boolean | null>(null)
+  const on = pending ?? state.autoCodex
+  useEffect(() => { setPending(null) }, [state.autoCodex])
+  if (!state.codex) return null
+  return (
+    <button type="button" role="switch" aria-checked={on} onClick={() => { setPending(!on); void saveAutoCodex(!on) }}
+      title={on ? "Auto Codex is on: when Claude hits its usage limit, Codex takes over the stopped reply and answers new messages until the limit resets (workbench items still wait for Claude). Click to turn it off."
+        : "Auto Codex is off: a reply stopped by Claude's usage limit waits for your Continue with Codex click. Click to turn it on."}
+      className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+        on ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "bg-muted/60 text-muted-foreground hover:text-foreground")}>
+      <span aria-hidden="true" className={cn("size-2 rounded-full", on ? "bg-emerald-500" : "bg-muted-foreground/40")} />
+      Auto Codex {on ? "on" : "off"}
+    </button>
   )
 }
 
@@ -101,6 +120,11 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
         </label>
         {t?.project && <span className="rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-violet-800 dark:text-violet-200">{projectName(state.projects, t.project) || t.project}</span>}
         {modelNote && <span className="text-amber-700 dark:text-amber-400">{modelNote}</span>}
+        {state.claudeLimit && (
+          <span className="text-amber-700 dark:text-amber-400">
+            Claude is at its usage limit until {local(state.claudeLimit)}{state.autoCodex && state.codex && (state.providers[model] || "claude") === "claude" && !t?.workbench ? ": this goes to Codex." : "."}
+          </span>
+        )}
       </div>
       {pics.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2">
@@ -168,6 +192,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
           </Button>
         )}
         <ModeSwitch state={state} />
+        <AutoCodexSwitch state={state} />
         <Select10 label="Model" value={model} onValueChange={(v) => { setModel(v); void saveModel(v) }}
           groups={modelOptions(state.models, state.providers)} title="Saved on the server, so every browser sends the same model. You can change it between messages of one conversation." />
         <input ref={fileRef} type="file" accept={PIC_TYPES.join(",")} multiple hidden

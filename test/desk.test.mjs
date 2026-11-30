@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
 import { loadConfig, loadProjects, startText } from "../server/config.mjs"
-import { structuredText } from "../server/desk.mjs"
+import { resetTime, structuredText } from "../server/desk.mjs"
 import { createDesk } from "../server/index.mjs"
 import { addPermissions, confirmKind } from "../server/permissions.mjs"
 import { linksFrom, modelLabel, needsFromReply, Progress, ruleFor } from "../server/progress.mjs"
@@ -41,6 +41,15 @@ describe("progress", () => {
       "One change.\n\n---\n\n**P4j** **Applicators** (code)\n\nAdds it.\n\n*Why:* Asked for.\n\n*Commit:* `[agent-2026-10 P4j]`\n\n*Next steps it named:* More products")
     assert.match(structuredText({ word: "lantern" }), /^```json\n\{\n {2}"word": "lantern"\n\}\n```$/)
     assert.equal(structuredText(null), "")
+  })
+  it("reads when Claude's usage limit resets, as local time", () => {
+    const from = new Date(2026, 10, 30, 10, 0) // Nov 30, 10:00
+    assert.equal(resetTime("You've hit your session limit · resets 3pm", from).getTime(), new Date(2026, 10, 30, 15, 0).getTime())
+    assert.equal(resetTime("limit reached · resets 3:40pm (America/New_York)", from).getTime(), new Date(2026, 10, 30, 15, 40).getTime())
+    assert.equal(resetTime("resets 9am", from).getTime(), new Date(2026, 11, 1, 9, 0).getTime()) // already past today: tomorrow
+    assert.equal(resetTime("resets Dec 2, 5am", from).getTime(), new Date(2026, 11, 2, 5, 0).getTime())
+    assert.equal(resetTime("resets 12am", from).getTime(), new Date(2026, 11, 1, 0, 0).getTime())
+    assert.equal(resetTime("You've hit your limit", from), null)
   })
   it("suggests a rule for a refused action", () => {
     assert.equal(ruleFor("Bash", { command: "npm test" }), "Bash(npm test)")
@@ -317,7 +326,9 @@ describe("desk end to end with a fake claude", () => {
   })
 
   it("asks Codex for a read-only second opinion, and lets Codex take over after Claude's usage limit", async () => {
+    assert.equal((await (await post("/api/autocodex", { on: false })).json()).ok, true) // the click, not the automatic switch
     let s = await state()
+    assert.equal(s.autoCodex, false)
     assert.equal(s.codex, "gpt-test")
     const a = await (await post("/api/send", { text: "build the thing", model: "sonnet", project: "alpha" })).json()
     assert.equal((await (await post("/api/review", { thread: a.thread })).json()).ok, false) // not finished yet
@@ -354,6 +365,80 @@ describe("desk end to end with a fake claude", () => {
     const said = (await (await fetch(`${base}/api/request/${o.id}`)).json()).result
     assert.match(said, /sandbox_mode='workspace-write'/) // the desk's own Codex mode, not read-only
     assert.match(said, /Claude stopped at its usage limit[\s\S]*The message:\noverlimit big job/)
+  })
+
+  it("switches to Codex by itself while Claude is at its usage limit (Auto Codex)", async () => {
+    const find = (s, id) => s.requests.find((r) => r.id === id)
+    // The limit from the test before (it reset "3pm") is known and still ahead: new Claude messages go to Codex.
+    assert.equal((await (await post("/api/autocodex", { on: true })).json()).ok, true)
+    let s = await state()
+    assert.equal(s.autoCodex, true)
+    assert.ok(s.claudeLimit && Date.parse(s.claudeLimit) > Date.now(), s.claudeLimit)
+    const a = await (await post("/api/send", { text: "quick question", model: "sonnet" })).json()
+    assert.match(a.message, /Claude is at its usage limit until .*Codex answers this one/)
+    s = await until((s) => find(s, a.id)?.status === "done")
+    assert.deepEqual([find(s, a.id).provider, find(s, a.id).model, find(s, a.id).switched.from], ["openai", "gpt-test", "sonnet"])
+
+    // Switch off: Claude answers again, and a finished Claude reply clears the limit.
+    await post("/api/autocodex", { on: false })
+    const b = await (await post("/api/send", { text: "plain one", model: "sonnet" })).json()
+    s = await until((s) => find(s, b.id)?.status === "done")
+    assert.deepEqual([find(s, b.id).provider, find(s, b.id).switched, s.claudeLimit], ["claude", undefined, null])
+
+    // Switch on, limit hit mid-message: Codex takes it over at once, before a message queued behind it, which also goes
+    // to Codex now that the reset time is known. A click can't take it over a second time.
+    await post("/api/autocodex", { on: true })
+    const c = await (await post("/api/send", { text: "slowly overlimit", model: "sonnet" })).json()
+    await until((s) => find(s, c.id)?.status === "running")
+    const d = await (await post("/api/send", { text: "and then this", model: "opus", thread: c.thread })).json() // another model: queued
+    assert.equal(d.steered, undefined)
+    s = await until((s) => s.requests.filter((r) => r.thread === c.thread).every((r) => r.status === "done" || r.status === "failed") && s.requests.filter((r) => r.thread === c.thread).length === 3, 30000)
+    const thread = s.requests.filter((r) => r.thread === c.thread).reverse() // oldest first
+    assert.deepEqual(thread.map((r) => [r.kind || "", r.provider, r.status]), [["", "claude", "failed"], ["overflow", "openai", "done"], ["", "openai", "done"]])
+    assert.equal(thread[0].limited, true)
+    assert.equal(thread[0].overflowed, thread[1].id)
+    assert.equal(thread[1].auto, true)
+    assert.match(thread[1].text, /^Codex took over automatically \(Claude hit its usage limit\):\nslowly overlimit/)
+    assert.ok(Date.parse(thread[1].startedAt) <= Date.parse(thread[2].startedAt)) // the takeover ran first
+    assert.equal(thread[2].switched.from, "opus")
+    assert.equal((await (await post("/api/overflow", { id: c.id })).json()).ok, false)
+
+    // Leave Claude usable for the tests after this one.
+    await post("/api/autocodex", { on: false })
+    const e = await (await post("/api/send", { text: "clear it", model: "sonnet" })).json()
+    s = await until((s) => find(s, e.id)?.status === "done")
+    assert.equal(s.claudeLimit, null)
+    await post("/api/autocodex", { on: true })
+  })
+
+  it("starts a fresh conversation from a handover", async () => {
+    const find = (s, id) => s.requests.find((r) => r.id === id)
+    const a = await (await post("/api/send", { text: "plan the big feature", model: "sonnet", project: "alpha" })).json()
+    assert.equal((await (await post("/api/handover", { thread: a.thread })).json()).ok, false) // nothing finished yet
+    await until((s) => find(s, a.id)?.status === "done")
+    const h = await (await post("/api/handover", { thread: a.thread })).json()
+    assert.equal(h.ok, true)
+    let s = await until((s) => find(s, h.id)?.status === "done" && s.meta[a.thread]?.handoverTo)
+    const asked = find(s, h.id)
+    assert.deepEqual([asked.kind, asked.readOnly, asked.text], ["handover", true, "Write a handover for a fresh conversation (nothing is changed)."])
+    const wrote = (await (await fetch(`${base}/api/request/${h.id}`)).json()).result
+    assert.match(wrote, /^Done \(resumed\): Write a handover so a fresh conversation/)
+    assert.match(wrote, /no desk tools; writing tools denied/)
+    const fresh = s.meta[a.thread].handoverTo
+    assert.equal(s.meta[fresh].handoverFrom, a.thread)
+    assert.ok(s.archived[a.thread])
+    const first = s.requests.find((r) => r.thread === fresh)
+    assert.deepEqual([first.kind, first.from, first.status, first.project, first.text], ["handover", a.thread, "done", "alpha", `Handover from “${s.titles[a.thread]}”`])
+    assert.equal(s.titles[fresh], `${s.titles[a.thread]} (continued)`)
+    assert.equal((await (await post("/api/handover", { thread: a.thread })).json()).ok, false) // only once
+
+    // The first message there is sent with the handover, in a new session, in the same project.
+    const b = await (await post("/api/send", { text: "carry on", model: "sonnet", thread: fresh })).json()
+    s = await until((s) => find(s, b.id)?.status === "done")
+    const said = (await (await fetch(`${base}/api/request/${b.id}`)).json()).result
+    assert.match(said, /^Done \(new\): This conversation continues earlier work/)
+    assert.match(said, /Handover written at the end of an earlier conversation[\s\S]*Write a handover so a fresh[\s\S]*The user's new message:\ncarry on/)
+    assert.match(said, /ran in alpha; told about Alpha/)
   })
 
   it("asks the person questions and permission prompts mid-run through the desk's MCP server", async () => {
