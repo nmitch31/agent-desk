@@ -188,7 +188,7 @@ export class Desk {
     const threadId = thread || randomUUID()
     if (this.store.state.archived[threadId]) { delete this.store.state.archived[threadId] }
     const saved = this.saveImages(id, pics.list)
-    this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(where ? { project: where } : {}) })
+    this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(this.handoff() ? { style: "handoff" } : {}), ...(where ? { project: where } : {}) })
     this.pump()
     return { ok: true, id, thread: threadId }
   }
@@ -257,7 +257,7 @@ export class Desk {
     const text = `Claude stopped at its usage limit partway through the message below. Take it over: first check what is already done (git status, git diff, the files involved) and do not redo it, then finish the task.\n\nThe message:\n${asked}`
     const nid = randomBytes(6).toString("hex")
     this.store.add({ id: nid, thread: r.thread, text, shown: `Continue with Codex (Claude hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
-      model, provider: "openai", at: now(), status: "queued", ...(r.project ? { project: r.project } : {}) })
+      model, provider: "openai", at: now(), status: "queued", ...(this.handoff() ? { style: "handoff" } : {}), ...(r.project ? { project: r.project } : {}) })
     this.pump()
     return { ok: true, id: nid, thread: r.thread, message: "Codex is taking it over." }
   }
@@ -383,6 +383,16 @@ export class Desk {
     return this.models[m] ? m : "sonnet"
   }
 
+  // The page's "With me / Hand off" switch, shared by every browser. Each message keeps the mode it was sent in.
+  handoff() { return this.store.state.style === "handoff" }
+
+  setStyle(style) {
+    if (style !== "careful" && style !== "handoff") return { ok: false, message: "Unknown mode." }
+    this.store.state.style = style
+    this.store.save()
+    return { ok: true, message: style === "handoff" ? "Hand off: new messages carry on without waiting for you, and list what needs you." : "With me: new messages check in with you when a decision is yours." }
+  }
+
   setModel(model) {
     if (!this.models[model]) return { ok: false, message: "Unknown model." }
     this.store.state.model = model
@@ -422,12 +432,13 @@ export class Desk {
 
   // The desk's rules, plus which project this conversation is for and what to read before changing anything.
   systemPrompt(r) {
+    const base = r.style === "handoff" ? this.config.handoffPrompt : this.config.systemPrompt
     const p = this.project(r.project)
-    if (!p) return this.config.systemPrompt
+    if (!p) return base
     const lines = [`This conversation is for the project "${p.name}" in ${p.path}. Work only on this project: do not change, stage, commit or mention another project's files.`]
     if (p.read.length) lines.push(`Before changing anything, read these files (skip any you have already read in this conversation):\n${p.read.map((f) => `- ${f}`).join("\n")}`)
     if (p.notes) lines.push(p.notes)
-    return `${this.config.systemPrompt}\n\n${lines.join("\n")}`
+    return `${base}\n\n${lines.join("\n")}`
   }
 
   // Start the oldest queued messages while slots are free: one per conversation, and no more per project than its
@@ -680,7 +691,7 @@ export class Desk {
   // Each normal Claude run gets its own token; the MCP server shows it on /api/ask and /api/ask/wait. Only runs the page
   // started get the server (a profile run keeps exactly its own program's rules), and only once the desk is listening.
   askToken(r) {
-    if (!this.askUrl || (r.profile && !r.profile.ask) || this.providerOf(r) !== "claude") return ""
+    if (!this.askUrl || (r.profile && !r.profile.ask) || this.providerOf(r) !== "claude" || (!r.profile && r.style === "handoff")) return ""
     this.tokens ||= new Map()
     for (const [t, id] of this.tokens) if (id === r.id) return t
     const t = randomBytes(24).toString("hex")
@@ -790,7 +801,7 @@ export class Desk {
     for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
       generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
-      chosenModel: this.chosenModel(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
+      chosenModel: this.chosenModel(), style: s.style === "handoff" ? "handoff" : "careful", timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
       projects: (this.config.projects || []).map(({ id, name, path, maxRunning, missing }) => ({ id, name, path, maxRunning, missing })),
     }

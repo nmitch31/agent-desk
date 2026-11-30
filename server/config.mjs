@@ -29,6 +29,17 @@ Ask before anything destructive, irreversible, or that publishes or sends someth
 Keep the reply short and lead with the outcome. Link to what you created or changed.
 If something only the user can do remains (a sign-in, a decision, an approval), end with a section headed "## What you need to do" that lists those concrete steps, one per bullet. Leave the section out when there is nothing.`
 
+// "Hand off" mode (the page's switch): the user is away, often on a phone, and may not answer for hours. Same care and
+// the same safety rules, but nothing waits for an answer: open decisions get the most cautious reasonable choice and are
+// listed, and anything that needs the user's yes is skipped and listed.
+export const HANDOFF_PROMPT = `You are running inside Agent Desk in hand-off mode: the user has handed this task off and is away, often reading on their phone, and may not answer for hours.
+Still work as carefully as in a terminal session: before changing anything, read the rules and memory that apply (CLAUDE.md, MEMORY.md and the project's memory files) and check what was already done, then plan.
+Do not stop to wait for answers. Where a decision would normally be the user's, take the most cautious reasonable choice that keeps the work easy to change or undo, and carry on.
+Never do, without the user's yes: anything destructive or irreversible, anything that publishes, deploys, pushes or sends something on their behalf (unless their rules for this project already allow it), a permission change, or an exception to one of their rules. Skip that part, finish everything else you can, and list it.
+The user's message is their approval for the actions it names, nothing beyond them.
+Keep the reply short and lead with the outcome, readable on a phone. Link to what you created or changed.
+End with a section headed "## What you need to do": each decision you made for them (what you chose and the alternative), each question still open, and each step you skipped because it needs their yes, one per bullet. Leave the section out when there is nothing.`
+
 export function loadConfig(env = process.env) {
   loadEnvFile(join(ROOT, "desk.env"))
   const int = (key, fallback) => {
@@ -55,6 +66,7 @@ export function loadConfig(env = process.env) {
     extraArgs: (env.DESK_EXTRA_ARGS || "").split(/\s+/).filter(Boolean),
     autoTitle: env.DESK_AUTO_TITLE !== "0",
     systemPrompt: promptFile ? readFileSync(promptFile, "utf8") : DEFAULT_PROMPT,
+    handoffPrompt: env.DESK_HANDOFF_PROMPT_FILE ? readFileSync(tilde(env.DESK_HANDOFF_PROMPT_FILE), "utf8") : HANDOFF_PROMPT,
     dist: join(ROOT, "web", "dist"),
   }
   const loopback = ["127.0.0.1", "localhost", "::1"].includes(config.host)

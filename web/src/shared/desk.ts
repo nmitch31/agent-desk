@@ -48,6 +48,7 @@ export interface Request {
   images?: Picture[] // pictures sent with the message
   asking?: Ask[] // questions or permission prompts the running reply is waiting on
   project?: string // id of the project the conversation belongs to
+  style?: "handoff" // sent in hand-off mode (no "style": with me)
   kind?: "review" | "overflow" // a Codex second opinion, or Codex taking over after Claude's usage limit
   limited?: boolean // this Claude reply was stopped by the usage limit
   run?: { kind?: string; readOnly?: boolean } // a run another program started under its own rules (the workbench's Discuss / Implement / Adjust)
@@ -90,6 +91,7 @@ export interface State {
   models: Record<string, string> // alias -> label, e.g. opus -> "Opus 5.5"
   providers: Record<string, "claude" | "openai"> // alias -> which CLI runs it
   chosenModel: string
+  style: "careful" | "handoff" // the page's With me / Hand off switch
   permission: { confirm: "dialog" | "none" | "unavailable"; scopes: { id: string; label: string; path: string }[] }
   timeoutSeconds: number
   maxParallel: number

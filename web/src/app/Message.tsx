@@ -118,6 +118,7 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex }: {
         <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <StatusBadge r={r} />
           <span className="font-medium text-foreground">{r.provider === "openai" ? "Codex" : "Claude"}</span>
+          {r.style === "handoff" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300" title="Sent in hand-off mode: it did not wait for answers">hand-off</span>}
           {r.kind === "review" && <span className="rounded-full bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700 dark:text-violet-300">second opinion · read-only</span>}
           {r.kind === "overflow" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">took over from Claude</span>}
           {r.startedAt && <span>started {local(r.startedAt)}</span>}

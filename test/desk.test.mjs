@@ -407,6 +407,25 @@ describe("desk end to end with a fake claude", () => {
     assert.match((await info(b.id)).raw.result, /ask_user said: The user answered in Agent Desk:\n\nQ: Red or blue\?\nA: Red/)
   })
 
+  it("switches between With me and Hand off: the mode is saved, kept per message, and hand-off runs never wait", async () => {
+    assert.equal((await state()).style, "careful")
+    assert.equal((await (await post("/api/style", { style: "sideways" })).json()).ok, false)
+    assert.equal((await (await post("/api/style", { style: "handoff" })).json()).ok, true)
+    assert.equal((await state()).style, "handoff")
+    const a = await (await post("/api/send", { text: "away task", model: "sonnet", project: "alpha" })).json()
+    let s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
+    assert.equal(s.requests.find((r) => r.id === a.id).style, "handoff")
+    const full = (await (await fetch(`${base}/api/request/${a.id}`)).json()).result
+    assert.match(full, /ran in alpha; told about Alpha; hand-off; no desk tools/) // no question tool, no permission prompts
+    // Back to With me: the next message checks in again; the earlier one keeps its mode.
+    await post("/api/style", { style: "careful" })
+    const b = await (await post("/api/send", { text: "here task", model: "sonnet", thread: a.thread })).json()
+    s = await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
+    assert.equal(s.requests.find((r) => r.id === b.id).style, undefined)
+    assert.equal(s.requests.find((r) => r.id === a.id).style, "handoff")
+    assert.match((await (await fetch(`${base}/api/request/${b.id}`)).json()).result, /with me; desk tools/)
+  })
+
   it("sends pictures with a message, and serves them back to the page", async () => {
     const png = Buffer.from("89504e470d0a1a0a0000", "hex")
     const a = await (await post("/api/send", { text: "what is this", model: "sonnet", images: [{ name: "shot.png", type: "image/png", data: png.toString("base64") }] })).json()

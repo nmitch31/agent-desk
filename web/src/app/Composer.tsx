@@ -5,7 +5,7 @@ import { Archive, ArchiveRestore, ArrowUp, ImagePlus, Keyboard, ShieldPlus, X } 
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { type State, type Thread } from "@/shared/desk"
-import { archive, flash as showFlash, saveModel } from "@/shared/actions"
+import { archive, flash as showFlash, saveModel, saveStyle } from "@/shared/actions"
 import { cn } from "@/lib/utils"
 import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
 import { lastModelRun, modelName, modelOptions, projectName, projectOptions } from "./lib"
@@ -13,6 +13,28 @@ import { PermissionPanel } from "./Permission"
 import Select10 from "./ui/select-10"
 import Textarea14 from "./ui/textarea-14"
 import Tooltip8 from "./ui/tooltip-8"
+
+// With me: it checks in when a decision is yours (question cards, live permission prompts). Hand off: it carries on without
+// waiting and lists what needs you, for when you are away. Saved on the server, so the phone and the computer share it.
+function ModeSwitch({ state }: { state: State }) {
+  const [pending, setPending] = useState<"careful" | "handoff" | null>(null)
+  const mode = pending ?? state.style ?? "careful"
+  useEffect(() => { setPending(null) }, [state.style])
+  const pick = (m: "careful" | "handoff") => { if (m !== mode) { setPending(m); void saveStyle(m) } }
+  const opt = (m: "careful" | "handoff", label: string, title: string) => (
+    <button type="button" role="radio" aria-checked={mode === m} title={title} onClick={() => pick(m)}
+      className={cn("rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+        mode === m ? (m === "handoff" ? "bg-amber-500/15 text-amber-800 dark:text-amber-300" : "bg-background text-foreground shadow-xs") : "text-muted-foreground hover:text-foreground")}>
+      {label}
+    </button>
+  )
+  return (
+    <div role="radiogroup" aria-label="How it works with you" className="inline-flex items-center gap-0.5 rounded-full border bg-muted/60 p-0.5">
+      {opt("careful", "With me", "With me: it reads the rules first and asks you (question cards, live permission prompts) when a decision is yours")}
+      {opt("handoff", "Hand off", "Hand off: same care and safety rules, but it never waits for you; it makes the cautious choice, skips anything that needs your yes, and lists both at the end")}
+    </div>
+  )
+}
 
 export function Composer({ t, state, text, setText, model, setModel, project, setProject, flash, boxRef, onSend, sending, onArchived, pics, setPics }: {
   t: Thread | null
@@ -138,6 +160,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
           <Select10 label="Project" value={project || "none"} onValueChange={(v) => setProject(v === "none" ? "" : v)}
             groups={projectOptions(state.projects)} title="The folder this conversation runs in. Its follow-ups stay in the same project." />
         )}
+        <ModeSwitch state={state} />
         <Select10 label="Model" value={model} onValueChange={(v) => { setModel(v); void saveModel(v) }}
           groups={modelOptions(state.models, state.providers)} title="Saved on the server, so every browser sends the same model. You can change it between messages of one conversation." />
         <input ref={fileRef} type="file" accept={PIC_TYPES.join(",")} multiple hidden

@@ -33,6 +33,7 @@ export async function uploadImages(images: Attachment[]): Promise<Picture[] | nu
 }
 export const answerQuestion = (id: string, answers: { picked: string[]; other: string }[]) => act("/api/answer", { id, answers })
 export const answerPermission = (id: string, allow: boolean, reason = "") => act("/api/answer", { id, allow, reason })
+export const saveStyle = (style: "careful" | "handoff") => act("/api/style", { style })
 export const saveModel = (model: string) => act("/api/model", { model })
 export const saveTitle = (thread: string, title: string) => act("/api/title", { thread, title })
 export const markNeedsDone = (id: string) => act("/api/needs-done", { id })

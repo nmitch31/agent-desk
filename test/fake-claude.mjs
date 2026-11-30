@@ -20,7 +20,7 @@ const resumed = args.includes("--resume") ? "resumed" : "new"
 
 function finish(prompt, answer) {
   const system = flag("--append-system-prompt") || ""
-  const where = `ran in ${basename(process.cwd())}; ${system.includes("This conversation is for the project") ? `told about ${/project "([^"]+)"/.exec(system)[1]}` : "no project"}`
+  const where = `ran in ${basename(process.cwd())}; ${system.includes("This conversation is for the project") ? `told about ${/project "([^"]+)"/.exec(system)[1]}` : "no project"}; ${system.includes("hand-off mode") ? "hand-off" : "with me"}; ${args.includes("--mcp-config") ? "desk tools" : "no desk tools"}`
   const limit = cue(prompt).includes("overlimit") // the plan's usage limit stops it
   const text = limit ? "You've hit your session limit · resets 3pm" : cue(prompt).includes("fail") ? "It broke." : `Done (${resumed}): ${answer}\n\nSee https://example.com/pr/1.\n\n${where}\n\n## What you need to do\n- Approve the PR\n- Sign in to the dashboard`
   out({ type: "result", subtype: "success", is_error: limit || cue(prompt).includes("fail"), result: text, ...(limit ? { api_error_status: 429 } : {}), num_turns: 2, duration_ms: 1500,

@@ -101,6 +101,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/upload": (b) => desk.uploadOnly(b),
     "/api/title": (b) => desk.setTitle(String(b.thread || ""), b.title),
     "/api/model": (b) => desk.setModel(String(b.model || "")),
+    "/api/style": (b) => desk.setStyle(String(b.style || "")),
     "/api/needs-done": (b) => desk.needsDone(String(b.id || "")),
     "/api/archive": (b) => desk.archive(String(b.thread || ""), b.archived !== false),
     "/api/workbench/choose": (b) => workbench.choose(b),

@@ -158,6 +158,15 @@ Nobody is at a terminal to approve prompts, so the permission mode decides what 
 
 The built-in instructions also tell every run to work as carefully as in a terminal session (read the rules and memory that apply and check what was already done before changing anything, then plan), to ask and wait when a decision is genuinely yours, that your message approves only the actions it names, and to ask before anything destructive, irreversible, or sent on your behalf.
 
+#### With me or Hand off
+
+A switch next to the model picker sets how new messages work with you (saved on the server, so every browser shares it; each message keeps the mode it was sent in and shows a **hand-off** tag):
+
+- **With me** (default): it reads the rules and memory first, plans, and checks in when a decision is yours, with question cards and live permission prompts (below).
+- **Hand off**, for when you are away (say, on your phone): the same care and safety rules, but it never waits. Open decisions get the most cautious reasonable choice; anything destructive, published, a permission change or a rule exception is skipped. Both are listed under "What you need to do" at the end, and the conversation shows as needing you. No question tool or permission prompts are given, since nobody would answer them. Runs started by other programs (the workbench) keep their own rules either way.
+
+`DESK_HANDOFF_PROMPT_FILE` replaces the hand-off instructions, as `DESK_SYSTEM_PROMPT_FILE` does the default ones.
+
 #### Questions and live permission prompts
 
 Each Claude run the page starts gets the desk's own small MCP server (`server/desk-mcp.mjs`, passed with `--mcp-config`), which reaches you on the page the way the terminal does:
