@@ -143,9 +143,9 @@ function Empty({ children, onBack }: { children: ReactNode; onBack: () => void }
 
 function Notes({ wb }: { wb: WbState }) {
   const notes: { tone: string; text: ReactNode }[] = []
-  if (wb.stale) notes.push({ tone: "bad", text: <><b>The workbench is running older code.</b> Close its window (the black one), then double-click review_agent.cmd. Everything you decided is saved.</> })
+  if (wb.stale) notes.push({ tone: "bad", text: <><b>The workbench is running older code.</b> Close its window (the black one), then double-click agent_desk.cmd. Everything you decided is saved.</> })
   if (wb.error) notes.push({ tone: "bad", text: <><b>The workbench stopped.</b> {wb.error}</> })
-  if (wb.finished) notes.push({ tone: "good", text: <><b>This month's review is closed.</b> Double-click review_agent.cmd for the new month.</> })
+  if (wb.finished) notes.push({ tone: "good", text: <><b>This month's review is closed.</b> Double-click agent_desk.cmd for the new month.</> })
   if (wb.busy) notes.push({ tone: "busy", text: wb.busy })
   if (wb.error_note) notes.push({ tone: "bad", text: wb.error_note })
   if (wb.pause_note) notes.push({ tone: "wait", text: wb.pause_note })

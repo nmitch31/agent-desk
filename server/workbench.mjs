@@ -39,7 +39,7 @@ export class Workbench {
   link(path) { return `${this.info.url}${path}${path.includes("?") ? "&" : "?"}t=${encodeURIComponent(this.info.token)}` }
 
   async state() {
-    if (!this.online()) return { ok: false, online: false, message: "The workbench is not running. Double-click review_agent.cmd to start it." }
+    if (!this.online()) return { ok: false, online: false, message: "The workbench is not running. Double-click agent_desk.cmd to start it." }
     try {
       const r = await fetch(this.link("/state"), { signal: AbortSignal.timeout(8000) })
       if (!r.ok) return { ok: false, online: true, message: `The workbench answered ${r.status}.` }
@@ -50,7 +50,7 @@ export class Workbench {
   }
 
   async choose(b) {
-    if (!this.online()) return { ok: false, message: "The workbench is not running. Double-click review_agent.cmd to start it." }
+    if (!this.online()) return { ok: false, message: "The workbench is not running. Double-click agent_desk.cmd to start it." }
     // Pictures are uploaded to the desk first; the workbench passes on only their references.
     const images = Array.isArray(b.images) ? b.images.slice(0, 6).map((i) => ({ name: String(i?.name || "image").slice(0, 80), type: String(i?.type || ""), file: String(i?.file || "") })) : []
     const body = JSON.stringify({ id: String(b.id || ""), action: String(b.action || ""), text: String(b.text || "").slice(0, 20000), ...(images.length ? { images } : {}) })

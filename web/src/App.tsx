@@ -240,7 +240,7 @@ export default function App() {
           <div className={cn("min-h-0 min-w-0 md:flex", pane === "convo" ? "flex" : "hidden")}>
             {wbItem
               ? (wb ? <WorkbenchItem key={wbItem} wb={wb} root={wbItem} thread={threads.find((x) => x.id === wb.threads[wbItem])} state={state} now={now} onBack={() => setPane("list")} />
-                : <WorkbenchClosed message={wbOnline ? wbMessage || "Loading the workbench…" : "The workbench isn't running. Double-click review_agent.cmd to start it; this item's conversation stays in the list meanwhile."} onBack={() => setPane("list")} />)
+                : <WorkbenchClosed message={wbOnline ? wbMessage || "Loading the workbench…" : "The workbench isn't running. Double-click agent_desk.cmd to start it; this item's conversation stays in the list meanwhile."} onBack={() => setPane("list")} />)
               : t
               ? <Conversation key={t.id} t={t} state={state} now={now} composer={composer} onBack={() => setPane("list")} />
               : <Intro state={state} onIdea={(i) => { setText(i); box.current?.focus() }} composer={composer} onBack={() => setPane("list")} />}
