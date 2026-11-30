@@ -4,7 +4,10 @@
 // - ask_user: multiple-choice questions (headless runs have no AskUserQuestion); the run waits for the answer.
 // - approve: Claude Code's permission prompt (--permission-prompt-tool); the run waits for Allow or Deny.
 // It talks only to the desk on this computer, with a token made for this one run (DESK_ASK_URL, DESK_ASK_TOKEN).
+// Codex runs get it too, with DESK_TOOLS=ask: only ask_user (Codex's permission prompts come through its hook).
 // No dependencies: MCP over stdio is newline-delimited JSON-RPC.
+
+import { askDesk } from "./ask-client.mjs"
 
 const URL_BASE = process.env.DESK_ASK_URL || ""
 const TOKEN = process.env.DESK_ASK_TOKEN || ""
@@ -47,24 +50,12 @@ const TOOLS = [
   },
 ]
 
+const LISTED = process.env.DESK_TOOLS === "ask" ? TOOLS.filter((t) => t.name === "ask_user") : TOOLS
+
 const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`)
 const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) })
 
-async function call(path, body) {
-  const res = await fetch(URL_BASE + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Desk-Ask": TOKEN }, body: JSON.stringify(body) })
-  const out = await res.json().catch(() => ({}))
-  if (!res.ok || !out.ok) throw new Error(out.message || `the desk answered HTTP ${res.status}`)
-  return out
-}
-
-// Post the prompt, then wait for the person (the desk holds each wait up to ~25 s; repeat until answered).
-async function ask(kind, payload) {
-  const { id } = await call("/api/ask", { kind, payload })
-  for (;;) {
-    const out = await call("/api/ask/wait", { id })
-    if (out.done) return out.answer
-  }
-}
+const ask = (kind, payload) => askDesk(URL_BASE, TOKEN, kind, payload)
 
 async function tool(name, args) {
   if (!URL_BASE || !TOKEN) return text("Agent Desk is not reachable from this run.", true)
@@ -72,7 +63,7 @@ async function tool(name, args) {
     const answer = await ask("question", { questions: args?.questions || [] })
     return text(answer)
   }
-  if (name === "approve") {
+  if (name === "approve" && LISTED.some((t) => t.name === "approve")) {
     const a = await ask("permission", { tool: String(args?.tool_name || "tool"), input: args?.input || {} })
     return text(JSON.stringify(a.behavior === "allow"
       ? { behavior: "allow", updatedInput: args?.input || {} }
@@ -95,7 +86,7 @@ process.stdin.on("data", (chunk) => {
     if (m.method === "initialize") {
       send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "desk", version: "1.0.0" } } })
     } else if (m.method === "tools/list") {
-      send({ jsonrpc: "2.0", id: m.id, result: { tools: TOOLS } })
+      send({ jsonrpc: "2.0", id: m.id, result: { tools: LISTED } })
     } else if (m.method === "tools/call") {
       tool(m.params?.name, m.params?.arguments)
         .then((result) => send({ jsonrpc: "2.0", id: m.id, result }))

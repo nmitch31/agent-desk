@@ -122,6 +122,7 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex }: {
           {r.kind === "review" && <span className="rounded-full bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700 dark:text-violet-300">second opinion · read-only</span>}
           {r.kind === "overflow" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">{r.auto ? "took over from Claude automatically" : "took over from Claude"}</span>}
           {r.switched && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300" title={`Sent to ${r.switched.from}; Claude was at its usage limit until ${local(r.switched.until)}`}>Claude at its limit: Codex answered</span>}
+          {r.hookSkipped?.length ? <span className="rounded-full bg-muted px-2 py-0.5 font-medium" title={`Codex's automatic review decided instead, because other Codex hooks were found (the desk's hook needs the trust check skipped, which would skip it for them too):\n${r.hookSkipped.join("\n")}`}>no permission cards: other Codex hooks found</span> : null}
           {r.kind === "handover" && <span className="rounded-full bg-sky-500/10 px-2 py-0.5 font-medium text-sky-700 dark:text-sky-300">{r.from ? "handover from the earlier conversation" : "handover · nothing changed"}</span>}
           {r.startedAt && <span>started {local(r.startedAt)}</span>}
           {metaBits(r).length > 0 && <span className="text-muted-foreground/90">· {metaBits(r).join(" · ")}</span>}

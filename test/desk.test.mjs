@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
+import { otherCodexHooks } from "../server/codex-hooks.mjs"
 import { loadConfig, loadProjects, startText } from "../server/config.mjs"
 import { resetTime, structuredText } from "../server/desk.mjs"
 import { createDesk } from "../server/index.mjs"
@@ -50,6 +51,27 @@ describe("progress", () => {
     assert.equal(resetTime("resets Dec 2, 5am", from).getTime(), new Date(2026, 11, 2, 5, 0).getTime())
     assert.equal(resetTime("resets 12am", from).getTime(), new Date(2026, 11, 1, 0, 0).getTime())
     assert.equal(resetTime("You've hit your limit", from), null)
+  })
+  it("finds Codex hooks other than the desk's own (the check before skipping hook trust)", () => {
+    const root = mkdtempSync(join(tmpdir(), "hooks-"))
+    try {
+      const home = join(root, "home"), codexHome = join(home, ".codex"), repo = join(root, "repo")
+      mkdirSync(join(codexHome, ".tmp", "plugins", "plugins", "figma"), { recursive: true })
+      mkdirSync(join(codexHome, ".tmp", "plugins", "plugins", "browser"), { recursive: true })
+      writeFileSync(join(codexHome, ".tmp", "plugins", "plugins", "figma", "hooks.json"), "{}")
+      mkdirSync(join(repo, "sub"), { recursive: true })
+      const config = (extra) => writeFileSync(join(codexHome, "config.toml"), `model = "x"\n[plugins."browser@b"]\nenabled = true\n[plugins."figma@b"]\nenabled = false\n${extra}`)
+      config("")
+      assert.deepEqual(otherCodexHooks({ codexHome, cwd: join(repo, "sub"), home }), []) // a disabled plugin's hooks don't count
+      config(`[plugins."figma@b"]\nenabled = true\n`)
+      assert.match(otherCodexHooks({ codexHome, cwd: repo, home }).join(), /enabled plugin hooks in .*figma/)
+      config(`[hooks]\nPreToolUse = []\n`)
+      assert.match(otherCodexHooks({ codexHome, cwd: repo, home }).join(), /config\.toml defines hooks/)
+      config("")
+      mkdirSync(join(repo, ".codex"))
+      writeFileSync(join(repo, ".codex", "hooks.json"), "{}")
+      assert.match(otherCodexHooks({ codexHome, cwd: join(repo, "sub"), home }).join(), /repo[\\/]\.codex[\\/]hooks\.json/) // found from a subfolder too
+    } finally { rmSync(root, { recursive: true, force: true }) }
   })
   it("suggests a rule for a refused action", () => {
     assert.equal(ruleFor("Bash", { command: "npm test" }), "Bash(npm test)")
@@ -301,7 +323,8 @@ describe("desk end to end with a fake claude", () => {
     assert.deepEqual([r.tokens, r.outputTokens, r.contextTokens, r.contextWindow], [5050, 50, 2600, 260000])
     assert.equal(r.runCostUsd, undefined)
     const full = (await (await fetch(`${base}/api/request/${b.id}`)).json())
-    assert.match(full.result, /^Codex new \[exec --json --skip-git-repo-check --model gpt-test -c sandbox_mode='workspace-write' -\]/)
+    assert.match(full.result, /^Codex new \[exec --json --skip-git-repo-check --model gpt-test -c sandbox_mode='workspace-write' -c mcp_servers\.desk\.command=.* -c mcp_servers\.desk\.default_tools_approval_mode="approve" -\]/)
+    assert.doesNotMatch(full.result, /bypass-hook-trust|hooks\.PermissionRequest/) // the hook only in auto mode
     assert.match(full.result, /You are running inside Agent Desk/) // a new Codex session reads the desk's rules
     assert.match(full.result, /answered by another model[\s\S]*alpha task[\s\S]*Done \(new\): alpha task[\s\S]*new message:\nbeta task/)
     assert.equal(full.steps[0].tool, "Bash")
@@ -461,6 +484,40 @@ describe("desk end to end with a fake claude", () => {
     await post("/api/answer", { id: p.id, allow: false, reason: "keep the build" })
     await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
     assert.match((await (await fetch(`${base}/api/request/${b.id}`)).json()).result, /approve said: \{"behavior":"deny","message":"The user denied this in Agent Desk: keep the build"\}/)
+
+    // Codex (Careful mode): the same question card through the desk's MCP server (only its question tool, pre-approved),
+    // and in auto mode its permission requests through the desk's hook, Allow once / Deny only (no Claude rule).
+    const c = await (await post("/api/send", { text: "askme too", model: "gpt-test" })).json()
+    const cq = await waitAsk(c.id)
+    assert.deepEqual([cq.kind, cq.payload.questions[0].question], ["question", "Red or blue?"])
+    await post("/api/answer", { id: cq.id, answers: [{ picked: ["Red"], other: "" }] })
+    await until((s) => s.requests.find((r) => r.id === c.id)?.status === "done")
+    assert.match((await (await fetch(`${base}/api/request/${c.id}`)).json()).result, /^ask_user said: The user answered in Agent Desk:\n\nQ: Red or blue\?\nA: Red \(tools: ask_user; approval "approve"\)/)
+
+    const was = desk.config.permissionMode
+    desk.config.permissionMode = "auto"
+    try {
+      const d = await (await post("/api/send", { text: "permitme too", model: "gpt-test" })).json()
+      const dp = await waitAsk(d.id)
+      assert.deepEqual([dp.kind, dp.payload.tool, dp.payload.what, dp.payload.description, dp.payload.rule], ["permission", "Bash", "curl -s https://example.com", "Fetch example.com outside the sandbox?", ""])
+      await post("/api/answer", { id: dp.id, allow: true })
+      await until((s) => s.requests.find((r) => r.id === d.id)?.status === "done")
+      assert.equal((await (await fetch(`${base}/api/request/${d.id}`)).json()).result, 'hook said: {"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}} (trust skipped: true)')
+      const e = await (await post("/api/send", { text: "permitme again", model: "gpt-test", thread: d.thread })).json()
+      const ep = await waitAsk(e.id)
+      await post("/api/answer", { id: ep.id, allow: false, reason: "no network" })
+      await until((s) => s.requests.find((r) => r.id === e.id)?.status === "done")
+      assert.match((await (await fetch(`${base}/api/request/${e.id}`)).json()).result, /"decision":\{"behavior":"deny","message":"The user denied this in Agent Desk: no network"\}/)
+
+      // Hand off mode: no question tool, no hook (Codex's own review decides).
+      await post("/api/style", { style: "handoff" })
+      const f = await (await post("/api/send", { text: "permitme while away", model: "gpt-test" })).json()
+      await until((s) => s.requests.find((r) => r.id === f.id)?.status === "done")
+      assert.equal((await (await fetch(`${base}/api/request/${f.id}`)).json()).result, "hook said: no permission hook".replace("hook said: ", ""))
+    } finally {
+      desk.config.permissionMode = was
+      await post("/api/style", { style: "careful" })
+    }
 
     // Only a running run's own token reaches /api/ask.
     assert.equal((await post("/api/ask", { kind: "question", payload: {} }, { "X-Desk-Ask": "not-a-token" })).status, 403)

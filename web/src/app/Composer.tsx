@@ -100,7 +100,8 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
   const removePic = (i: number) => { URL.revokeObjectURL(pics[i].url); setPics(pics.filter((_, n) => n !== i)) }
 
   // The "/" menu: Claude's slash commands for this project, and the few the page handles itself.
-  const commands = useMemo(() => commandList(state.commands || {}, t ? t.project : project), [state.commands, t, project])
+  const codexPicked = state.providers[model] === "openai"
+  const commands = useMemo(() => commandList(state.commands || {}, t ? t.project : project, codexPicked), [state.commands, t, project, codexPicked])
   const [menuOff, setMenuOff] = useState("")
   const [pick, setPick] = useState(0)
   const matches = menuOff === text ? [] : matchCommands(commands, text)

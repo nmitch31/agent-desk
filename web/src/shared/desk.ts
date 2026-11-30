@@ -57,6 +57,7 @@ export interface Request {
   limited?: boolean // this Claude reply was stopped by the usage limit
   overflowed?: string // id of the Codex message that took this one over
   switched?: { from: string; until: string } // sent to Claude, answered by Codex because Claude was at its limit until `until`
+  hookSkipped?: string[] // a Codex run in Careful mode that got no permission cards: other Codex hooks were found (these)
   run?: { kind?: string; readOnly?: boolean } // a run another program started under its own rules (the workbench's Discuss / Implement / Adjust)
 }
 

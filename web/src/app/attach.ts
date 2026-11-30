@@ -54,7 +54,9 @@ const TERMINAL_ONLY = new Set(["clear", "model", "rename", "config", "color", "o
 
 export interface Cmd { name: string; about: string; page: boolean }
 
-export function commandList(lists: Record<string, string[]>, project: string): Cmd[] {
+// Claude's own commands (built-ins, skills, plugins) mean nothing to Codex, so a Codex model gets only the page's.
+export function commandList(lists: Record<string, string[]>, project: string, codex = false): Cmd[] {
+  if (codex) return Object.entries(PAGE_COMMANDS).map(([name, about]) => ({ name, about, page: true }))
   const fromRuns = lists[project]?.length ? lists[project] : Object.values(lists).flat()
   const names = [...new Set(fromRuns.length ? fromRuns : FALLBACK)].filter((n) => !TERMINAL_ONLY.has(n))
   return [

@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { otherCodexHooks } from "./codex-hooks.mjs"
 import { deskSettingsFile } from "./permissions.mjs"
 import { startText } from "./config.mjs"
 import { killTree, resolveCommand } from "./platform.mjs"
@@ -88,6 +89,9 @@ const IMAGE_COUNT = 6
 
 // The desk's own MCP server (server/desk-mcp.mjs): multiple-choice questions and live permission prompts.
 const MCP_SCRIPT = join(import.meta.dirname, "desk-mcp.mjs")
+// Codex's PermissionRequest hook for desk runs (server/codex-hook.mjs): its permission prompts reach the page too.
+const HOOK_SCRIPT = join(import.meta.dirname, "codex-hook.mjs")
+const toml = (v) => JSON.stringify(String(v)) // a TOML basic string (same escapes as JSON) for codex -c key=value
 const ASK_NOTE = "To ask the user a multiple-choice question when you are blocked on a decision that is genuinely theirs, use the mcp__desk__ask_user tool (AskUserQuestion is not available here). It shows the question in Agent Desk and waits for their answer."
 const ASK_HOLD_MS = 25000 // how long one wait from the MCP server is held open before it asks again
 
@@ -614,7 +618,42 @@ export class Desk {
       if (mode === "auto") args.push("-c", "approval_policy='on-request'", "-c", "approvals_reviewer='auto_review'")
     }
     if (this.config.effort) args.push("-c", `model_reasoning_effort='${this.config.effort}'`)
+    args.push(...this.codexDeskArgs(r))
     return [...args, ...(session ? [session] : []), "-"]
+  }
+
+  // Careful mode for Codex (the user said yes, 2026-11-30): the desk's MCP server with only its question tool,
+  // pre-approved (Codex otherwise refuses an MCP call in exec mode: "requires approval, but approval policy is never"),
+  // and Codex's PermissionRequest hook, so an escalation shows Allow once / Deny on the page instead of going to
+  // Codex's automatic review. The hook needs --dangerously-bypass-hook-trust, which skips the trust review for every
+  // hook the run loads, so it is added only when the desk's own hook is the only one (otherCodexHooks).
+  codexDeskArgs(r) {
+    const token = this.askToken(r)
+    if (!token) return []
+    const limit = this.limitSeconds(r)
+    const args = ["-c", `mcp_servers.desk.command=${toml(process.execPath)}`, "-c", `mcp_servers.desk.args=[${toml(MCP_SCRIPT)}]`,
+      "-c", `mcp_servers.desk.env={DESK_ASK_URL=${toml(this.askUrl)},DESK_ASK_TOKEN=${toml(token)},DESK_TOOLS="ask"}`,
+      "-c", `mcp_servers.desk.tool_timeout_sec=${limit}`, "-c", `mcp_servers.desk.default_tools_approval_mode="approve"`]
+    // Codex offers escalation in exec mode only with a reviewer set, which the desk does in auto mode; the hook answers
+    // before that review runs. In other modes Codex cannot escalate, so there is nothing to ask about.
+    if (this.config.permissionMode !== "auto") return args
+    const others = otherCodexHooks({ codexHome: this.config.codexHome, cwd: this.cwd(r) })
+    if (others.length) {
+      this.store.update(r.id, { hookSkipped: others.slice(0, 5) })
+      return args
+    }
+    // Codex starts a hook from a plain command line, and a quoted path with a space in it (node in "Program Files")
+    // never starts: Codex then quietly falls back to its own review (seen 2026-11-30). So no quotes: node by its own
+    // path when that has no space, else "node" from PATH; and no hook if the script path itself has a space.
+    const node = /\s/.test(process.execPath) ? "node" : process.execPath.replace(/\\/g, "/")
+    const script = HOOK_SCRIPT.replace(/\\/g, "/")
+    if (/\s/.test(script)) {
+      this.store.update(r.id, { hookSkipped: [`the hook script path has a space in it: ${script}`] })
+      return args
+    }
+    const command = `${node} ${script} ${this.askUrl} ${token}`
+    return [...args, "--dangerously-bypass-hook-trust",
+      "-c", `hooks.PermissionRequest=[{matcher="*",hooks=[{type="command",command=${toml(command)},timeout=${limit}}]}]`]
   }
 
   // A profile run: the same streaming flags (so it shows live and takes messages mid-run), but only the profile's rules:
@@ -810,7 +849,9 @@ export class Desk {
   // Each normal Claude run gets its own token; the MCP server shows it on /api/ask and /api/ask/wait. Only runs the page
   // started get the server (a profile run keeps exactly its own program's rules), and only once the desk is listening.
   askToken(r) {
-    if (!this.askUrl || (r.profile && !r.profile.ask) || this.providerOf(r) !== "claude" || (!r.profile && r.style === "handoff") || r.kind === "handover") return ""
+    if (!this.askUrl || (r.profile && !r.profile.ask) || (!r.profile && r.style === "handoff") || r.kind === "handover") return ""
+    // Codex: page messages in Careful mode only (not a read-only second opinion, not a profile run).
+    if (this.providerOf(r) === "openai" && (r.profile || r.readOnly)) return ""
     this.tokens ||= new Map()
     for (const [t, id] of this.tokens) if (id === r.id) return t
     const t = randomBytes(24).toString("hex")
@@ -829,6 +870,8 @@ export class Desk {
     if (kind !== "question" && kind !== "permission") return { ok: false, message: "Unknown kind of prompt." }
     const clean = kind === "question" ? cleanQuestions(payload?.questions) : permissionPrompt(payload)
     if (clean.error) return { ok: false, message: clean.error }
+    // A Claude Code permission rule means nothing to Codex: its cards offer Allow once / Deny only.
+    if (kind === "permission" && this.providerOf(this.store.find(request) || {}) === "openai") clean.rule = ""
     this.asks ||= new Map()
     const id = randomBytes(6).toString("hex")
     this.asks.set(id, { id, request, kind, payload: clean, at: now(), done: false, answer: null, waiters: [] })

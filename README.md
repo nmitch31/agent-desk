@@ -177,10 +177,16 @@ Each Claude run the page starts gets the desk's own small MCP server (`server/de
 
 The server talks only to this desk, with a token made for that one run; it ends with the run. A question or prompt may wait as long as the run may last. Runs started by other programs (a profile, such as the workbench's) never get permission prompts: they keep exactly their own rules. A profile may opt into the question tool alone (`ask: true`, and `mcp__desk__ask_user` in its own `allowedTools`); the workbench does this for Discuss, where you are present, not for its unattended Implement and Adjust.
 
+**Codex, in Careful mode, gets the same cards** (not a read-only second opinion, not in Hand off mode):
+
+- **Questions:** the same MCP server (with `DESK_TOOLS=ask`, so only `ask_user`), given as `-c mcp_servers.desk.*` with `default_tools_approval_mode="approve"` for that one server (Codex otherwise refuses an MCP call in `exec` mode: "requires approval, but approval policy is never") and `tool_timeout_sec` = the run's time limit.
+- **Permission prompts (auto mode):** when Codex asks to go beyond its sandbox (network, writing outside the project), its `PermissionRequest` hook (`server/codex-hook.mjs`) shows **Allow once** / **Deny** (no Always allow: a Claude Code rule means nothing to Codex), and Codex waits. The hook answers before Codex's automatic review, so in Careful mode you decide every escalation; in Hand off mode the automatic review decides, as before. In other modes Codex cannot escalate in `exec`, so there is no hook.
+- **Hook trust:** Codex runs only hooks the user trusted, unless the run passes `--dangerously-bypass-hook-trust`, which skips that review for *every* hook it loads. So before each run the desk checks that its own hook would be the only one (none in `~/.codex/config.toml` or `hooks.json`, none in a `.codex` folder from the run's folder up, none shipped by an enabled plugin). If another hook is found, that run gets no permission cards (its reply is tagged "no permission cards: other Codex hooks found") and the automatic review decides.
+
 #### Pictures and slash commands
 
-- Paste, drop or pick up to 6 images (PNG, JPEG, GIF, WebP, 5 MB each) into the message box. Claude gets them as image blocks; Codex with `-i`. They are kept under `data/uploads` and shown on the message.
-- Type `/` for a menu of the slash commands and skills Claude offers in that project (read from its runs). They are sent as typed, as in the terminal: `/compact`, `/context`, `/usage`, skills such as `/code-review` all work, and a built-in command's own output becomes the reply. `/clear` (or `/new`), `/model <name>` and `/rename <title>` are handled by the page, since they change the terminal's own window there.
+- Paste, drop or pick up to 6 images (PNG, JPEG, GIF, WebP, 5 MB each) into the message box. Claude gets them as image blocks; Codex with `-i` (first and follow-up messages). They are kept under `data/uploads` and shown on the message. Pictures sent into a working Claude reply go with that message; Codex takes no messages mid-run, so one sent while Codex works waits its turn, pictures included.
+- Type `/` for a menu of the slash commands and skills Claude offers in that project (read from its runs). They are sent as typed, as in the terminal: `/compact`, `/context`, `/usage`, skills such as `/code-review` all work, and a built-in command's own output becomes the reply. `/clear` (or `/new`), `/model <name>` and `/rename <title>` are handled by the page, since they change the terminal's own window there. With a Codex model picked, the menu lists only the page's own commands (`/start`, `/clear`, `/new`, `/model`, `/rename`): Claude's commands and skills mean nothing to Codex.
 
 #### Add permission
 
