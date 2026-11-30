@@ -165,7 +165,7 @@ Each Claude run the page starts gets the desk's own small MCP server (`server/de
 - **Questions.** Headless runs have no `AskUserQuestion`, so the run is given `mcp__desk__ask_user` instead (same shape: 1 to 4 questions, 2 to 4 options each, multi-select). The question appears as a card in the working reply, the conversation counts as "needs you", and the run waits until you pick an option or type your own answer.
 - **Permission prompts.** The server is also the run's `--permission-prompt-tool`: whenever Claude Code would ask before an action, a card shows the tool and what it would do, with **Allow once**, **Deny** (with an optional reason sent back to Claude) and **Always allow…** (allows it now and opens Add permission with the matching rule). In `auto` mode the classifier approves most actions itself, so these appear only for what it would otherwise ask about.
 
-The server talks only to this desk, with a token made for that one run; it ends with the run. A question or prompt may wait as long as the run may last. Runs started by other programs (a profile, such as the workbench's) do not get it: they keep exactly their own rules.
+The server talks only to this desk, with a token made for that one run; it ends with the run. A question or prompt may wait as long as the run may last. Runs started by other programs (a profile, such as the workbench's) never get permission prompts: they keep exactly their own rules. A profile may opt into the question tool alone (`ask: true`, and `mcp__desk__ask_user` in its own `allowedTools`); the workbench does this for Discuss, where you are present, not for its unattended Implement and Adjust.
 
 #### Pictures and slash commands
 
@@ -214,12 +214,12 @@ It sends `X-Desk-Runner: <token>`, where the token is in `data/runner-token` (ma
 
 | Call | What it does |
 |---|---|
-| `POST /api/run` `{text, model, project, thread, profile, title, workbench}` | Queues a Claude message under the profile's own rules; `thread` resumes that conversation (or names a new one). |
+| `POST /api/run` `{text, model, project, thread, profile, title, workbench, images}` | Queues a Claude message under the profile's own rules; `thread` resumes that conversation (or names a new one). `images` names pictures the page uploaded (`POST /api/upload`), sent with the message. |
 | `GET /api/run/<id>` | Its status, error, context size and the last turn's result fields (`structured_output`, `is_error`, `api_error_status`, ...). |
 | `POST /api/run/stop` `{id}` | Stops it. |
 | `POST /api/workbench/register` `{url, token, month, label, project}` | A workbench on `127.0.0.1` checks in (every few seconds); the page then lists its items and passes its button clicks through `/api/workbench/choose`. |
 
-A **profile** sets the run's permission mode (never `bypassPermissions`), `allowedTools`, `disallowedTools`, `addDirs`, `cwd`, `env`, `maxBudgetUsd`, `jsonSchema`, `systemPrompt` and `timeoutMinutes`, and uses nothing from the desk's own settings or rules. A `readOnly` profile does not count toward its project's one-at-a-time limit.
+A **profile** sets the run's permission mode (never `bypassPermissions`), `allowedTools`, `disallowedTools`, `addDirs`, `cwd`, `env`, `maxBudgetUsd`, `jsonSchema`, `systemPrompt`, `timeoutMinutes` and `ask`, and uses nothing from the desk's own settings or rules. A `readOnly` profile does not count toward its project's one-at-a-time limit.
 The page shows `workbench.shown` instead of the full prompt, and a structured answer as readable text.
 
 ## Run it all the time

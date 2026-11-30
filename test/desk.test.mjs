@@ -228,7 +228,7 @@ describe("desk end to end with a fake claude", () => {
     const got = await info(a.id)
     assert.equal(got.status, "done")
     assert.deepEqual(got.raw.structured_output, { prompt: "the full rules and brief", mode: "dontAsk", allowed: ["Read", "Bash(git status:*)"],
-      denied: ["Bash(git push:*)"], dirs: [dir], budget: "40", settings: false, system: null, cwd: "alpha", env: "1", resumed: "new" })
+      denied: ["Bash(git push:*)"], dirs: [dir], budget: "40", settings: false, system: null, cwd: "alpha", env: "1", resumed: "new", mcp: false, promptTool: null })
 
     // The page cannot start a turn in a workbench conversation; the program can, and it resumes the same session.
     const typed = await (await post("/api/send", { text: "hi", model: "opus", thread: a.thread })).json()
@@ -258,6 +258,9 @@ describe("desk end to end with a fake claude", () => {
     assert.equal((await (await fetch(`${base}/api/workbench`)).json()).state.month, "October 2026")
     assert.equal((await (await post("/api/workbench/choose", { id: "P4", action: "select" })).json()).ok, true)
     assert.deepEqual(clicks, [{ id: "P4", action: "select", text: "" }])
+    // Pictures go on by reference only (they were uploaded to the desk first).
+    await post("/api/workbench/choose", { id: "P4", action: "wrong", text: "too big", images: [{ name: "a.png", type: "image/png", file: "u1-0.png", data: "x" }] })
+    assert.deepEqual(clicks[1], { id: "P4", action: "wrong", text: "too big", images: [{ name: "a.png", type: "image/png", file: "u1-0.png" }] })
     wb.close()
   })
 
@@ -375,6 +378,33 @@ describe("desk end to end with a fake claude", () => {
     // Only a running run's own token reaches /api/ask.
     assert.equal((await post("/api/ask", { kind: "question", payload: {} }, { "X-Desk-Ask": "not-a-token" })).status, 403)
     assert.equal((await post("/api/ask", { kind: "question", payload: {} })).status, 404)
+  })
+
+  it("gives a workbench turn uploaded pictures and, when its profile asks, the question tool", async () => {
+    const run = async (body) => (await fetch(`${base}/api/run`, { method: "POST", headers: { "Content-Type": "application/json", "X-Desk-Runner": runner }, body: JSON.stringify(body) })).json()
+    const info = async (id) => (await fetch(`${base}/api/run/${id}`, { headers: { "X-Desk-Runner": runner } })).json()
+    const png = Buffer.from("89504e470d0a1a0a0000", "hex").toString("base64")
+    const up = await (await post("/api/upload", { images: [{ name: "shot.png", type: "image/png", data: png }] })).json()
+    assert.equal(up.ok, true)
+    assert.match(up.images[0].file, /^u[0-9a-f]{12}-0\.png$/)
+    const discuss = { kind: "discuss", permissionMode: "dontAsk", cwd: join(dir, "alpha"), readOnly: true, ask: true, allowedTools: ["Read", "mcp__desk__ask_user"], jsonSchema: { type: "object" } }
+    const a = await run({ text: "look at this", model: "opus", project: "alpha", profile: discuss, images: up.images })
+    assert.equal(a.ok, true)
+    await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
+    const got = (await info(a.id)).raw.structured_output
+    assert.equal(got.prompt, "look at this [image image/png 10 bytes]")
+    assert.deepEqual([got.mcp, got.promptTool, got.allowed], [true, null, ["Read", "mcp__desk__ask_user"]]) // questions, never permission prompts
+    assert.match(got.system, /mcp__desk__ask_user/)
+    assert.deepEqual((await state()).requests.find((r) => r.id === a.id).images, up.images) // shown on the page
+    assert.match((await run({ text: "x", model: "opus", project: "alpha", profile: discuss, images: [{ file: "../state.json" }] })).message, /Unknown uploaded image/)
+
+    // The question itself, answered from the page while the workbench's turn waits.
+    const b = await run({ text: "askme", model: "opus", project: "alpha", profile: { ...discuss, jsonSchema: undefined } })
+    const s = await until((s) => s.requests.find((r) => r.id === b.id)?.asking?.length)
+    const q = s.requests.find((r) => r.id === b.id).asking[0]
+    await post("/api/answer", { id: q.id, answers: [{ picked: ["Red"], other: "" }] })
+    await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
+    assert.match((await info(b.id)).raw.result, /ask_user said: The user answered in Agent Desk:\n\nQ: Red or blue\?\nA: Red/)
   })
 
   it("sends pictures with a message, and serves them back to the page", async () => {

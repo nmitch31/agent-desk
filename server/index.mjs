@@ -98,6 +98,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/review": (b) => desk.review(b),
     "/api/overflow": (b) => desk.overflow(b),
     "/api/answer": (b) => desk.answer(b),
+    "/api/upload": (b) => desk.uploadOnly(b),
     "/api/title": (b) => desk.setTitle(String(b.thread || ""), b.title),
     "/api/model": (b) => desk.setModel(String(b.model || "")),
     "/api/needs-done": (b) => desk.needsDone(String(b.id || "")),
@@ -168,7 +169,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
       if (req.method === "POST" && actions[url.pathname]) {
         if (req.headers["x-desk"] !== "1") return send(res, 403, { ok: false, message: "Missing X-Desk header." })
         // A message may carry pictures (up to 6 of 5 MB, base64).
-        const result = await actions[url.pathname](await readBody(req, url.pathname === "/api/send" ? 45_000_000 : 200_000))
+        const result = await actions[url.pathname](await readBody(req, ["/api/send", "/api/upload"].includes(url.pathname) ? 45_000_000 : 200_000))
         return send(res, result.ok ? 200 : 400, result)
       }
       if (url.pathname.startsWith("/api/")) return send(res, 404, { ok: false, message: "Not found." })

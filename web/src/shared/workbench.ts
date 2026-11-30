@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react"
 
 import { flash, refresh, type Result } from "./actions"
+import type { Picture } from "./desk"
 
 export const WB_STATUSES = ["Open", "In progress", "Ongoing", "Done", "Dropped"] as const
 
@@ -66,9 +67,10 @@ export function useWorkbench(online: boolean) {
 }
 
 // A button on an item's card, or a Discuss / Adjust message (`text`).
-export async function wbChoose(id: string, action: string, text = ""): Promise<Result | null> {
+// images: pictures already uploaded to the desk (uploadImages), passed on to the item's next turn.
+export async function wbChoose(id: string, action: string, text = "", images: Picture[] = []): Promise<Result | null> {
   try {
-    const res = await fetch("/api/workbench/choose", { method: "POST", headers: { "Content-Type": "application/json", "X-Desk": "1" }, body: JSON.stringify({ id, action, text }) })
+    const res = await fetch("/api/workbench/choose", { method: "POST", headers: { "Content-Type": "application/json", "X-Desk": "1" }, body: JSON.stringify({ id, action, text, ...(images.length ? { images } : {}) }) })
     const body = (await res.json().catch(() => ({ ok: false, message: `The desk refused that (HTTP ${res.status}).` }))) as Result
     if (!body.ok && body.message) flash(body.message)
     return body

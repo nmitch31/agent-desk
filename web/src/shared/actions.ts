@@ -1,6 +1,8 @@
 // Every write the page makes. The X-Desk header forces a CORS preflight the server never approves, so other
 // websites cannot post to it.
 
+import type { Picture } from "./desk"
+
 export interface Result { ok: boolean; message?: string; thread?: string; id?: string }
 
 // The app shows `flash` messages under the message box and re-polls after every action.
@@ -24,6 +26,11 @@ async function act(url: string, payload: Record<string, unknown>): Promise<Resul
 export interface Attachment { name: string; type: string; data: string } // data: base64, no "data:" prefix
 export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = []) =>
   act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(images.length ? { images } : {}) })
+// Pictures saved on the desk first, for a turn another program starts (the workbench's Discuss and Adjust).
+export async function uploadImages(images: Attachment[]): Promise<Picture[] | null> {
+  const res = await act("/api/upload", { images })
+  return res?.ok ? ((res as Result & { images?: Picture[] }).images || []) : null
+}
 export const answerQuestion = (id: string, answers: { picked: string[]; other: string }[]) => act("/api/answer", { id, answers })
 export const answerPermission = (id: string, allow: boolean, reason = "") => act("/api/answer", { id, allow, reason })
 export const saveModel = (model: string) => act("/api/model", { model })

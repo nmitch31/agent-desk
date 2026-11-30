@@ -3,16 +3,17 @@
 // Implement and Adjust turn shows live. The message box under it discusses the step (no changes), adjusts a change
 // that is waiting for your check, or, while a turn is working, adds to it.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, ExternalLink } from "lucide-react"
+import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, ExternalLink, ImagePlus, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { sendMessage } from "@/shared/actions"
+import { flash, sendMessage, uploadImages } from "@/shared/actions"
 import { useDetails, type State, type Thread } from "@/shared/desk"
 import {
   families, stepTitle, wbChoose, WB_STATUSES,
   type WbCurrent, type WbFamily, type WbLater, type WbPaused, type WbShot, type WbState, type WbWaiting,
 } from "@/shared/workbench"
+import { PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
 import { WorkdirContext } from "./lib"
 import { MessageItem } from "./Message"
 import Badge12 from "./ui/badge-12"
@@ -204,6 +205,17 @@ function ItemComposer({ root, step, waiting, visual, busy, thread, discussing }:
   const [text, setTextState] = useState(() => { try { return localStorage.getItem(key) || "" } catch { return "" } })
   const setText = (v: string) => { setTextState(v); try { if (v.trim()) localStorage.setItem(key, v); else localStorage.removeItem(key) } catch { /* private window */ } }
   const [sending, setSending] = useState(false)
+  // Pictures: pasted, dropped or picked, as in the main message box.
+  const [pics, setPics] = useState<Pic[]>([])
+  const fileRef = useRef<HTMLInputElement>(null)
+  const addFiles = async (files: File[]) => {
+    const images = files.filter((f) => f.type.startsWith("image/"))
+    if (!images.length) return
+    const { pics: more, problem } = await readPics(images, pics.length)
+    if (more.length) setPics([...pics, ...more])
+    if (problem) flash(problem)
+  }
+  const clearPics = () => { for (const p of pics) URL.revokeObjectURL(p.url); setPics([]) }
   // Only a Claude turn takes messages mid-run; while a Codex second opinion works, Discuss and Adjust queue behind it.
   const working = thread?.items.find((r) => r.status === "running" && r.provider !== "openai")
   const go = async (how: "steer" | "say" | "wrong") => {
@@ -211,8 +223,16 @@ function ItemComposer({ root, step, waiting, visual, busy, thread, discussing }:
     if (!body || sending) return
     setSending(true)
     try {
-      const res = how === "steer" ? await sendMessage(body, working!.model, thread!.id) : await wbChoose(step, how, body)
-      if (res?.ok) setText("")
+      const attach = pics.map(({ name, type, data }) => ({ name, type, data }))
+      let res
+      if (how === "steer") res = await sendMessage(body, working!.model, thread!.id, "", attach)
+      else {
+        // Discuss and Adjust are started by the workbench: the pictures go to the desk first, then by name.
+        const uploaded = attach.length ? await uploadImages(attach) : []
+        if (!uploaded) return
+        res = await wbChoose(step, how, body, uploaded)
+      }
+      if (res?.ok) { setText(""); clearPics() }
     } finally { setSending(false) }
   }
   const label = working
@@ -222,12 +242,33 @@ function ItemComposer({ root, step, waiting, visual, busy, thread, discussing }:
     <form onSubmit={(e) => { e.preventDefault(); void go(working ? "steer" : "say") }}
       className="shrink-0 border-t bg-background/95 px-3 pt-3 pb-3 backdrop-blur sm:px-5">
       <label htmlFor="wb-text" className={cn("mb-1.5 block text-xs", working ? "font-medium text-sky-700 dark:text-sky-300" : "text-muted-foreground")}>{label}</label>
+      {pics.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {pics.map((p, i) => (
+            <div key={p.url} className="relative">
+              <img src={p.url} alt={p.name} className="h-16 w-auto max-w-[8rem] rounded-lg border object-cover" />
+              <button type="button" aria-label={`Remove ${p.name}`} onClick={() => { URL.revokeObjectURL(p.url); setPics(pics.filter((_, n) => n !== i)) }}
+                className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground">
+                <X className="size-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       <Textarea14 id="wb-text" value={text} maxLength={20000} onChange={(e) => setText(e.target.value)}
+        onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); void addFiles(files) } }}
+        onDragOver={(e) => { if ([...e.dataTransfer.items].some((x) => x.kind === "file")) e.preventDefault() }}
+        onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]) } }}
         placeholder={working ? "Correct it, add a detail, or change the plan while it works."
           : waiting ? (visual ? "Ask about it, or say what should change, e.g. 'Make the buttons smaller on a phone.'" : "Ask about it, or say what's wrong.")
           : "Ask about the plan, change it, or tell it something to remember."}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(working ? "steer" : "say") } }} />
       <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input ref={fileRef} type="file" accept={PIC_TYPES.join(",")} multiple hidden onChange={(e) => { void addFiles([...(e.target.files || [])]); e.target.value = "" }} />
+        <Button type="button" variant="outline" size="xs" className="gap-1 rounded-full" disabled={pics.length >= PIC_COUNT}
+          title="Attach screenshots (or paste or drop them into the box)" onClick={() => fileRef.current?.click()}>
+          <ImagePlus className="size-3.5" /> Image
+        </Button>
         {discussing && !working && <span className="text-xs text-muted-foreground">A discussion turn is queued for this step.</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {working ? (

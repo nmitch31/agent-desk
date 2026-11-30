@@ -31,7 +31,8 @@ function finish(prompt, answer) {
     ...(args.includes("--json-schema") ? { structured_output: process.env.FAKE_STRUCTURED ? JSON.parse(readFileSync(process.env.FAKE_STRUCTURED, "utf8")) : {
       prompt: prompt.trim(), mode: flag("--permission-mode"), allowed: list("--allowedTools"), denied: list("--disallowedTools"),
       dirs: list("--add-dir"), budget: flag("--max-budget-usd"), settings: args.includes("--settings"), system: system || null,
-      cwd: basename(process.cwd()), env: process.env.WEBSITE_AGENT || null, resumed } } : {}) })
+      cwd: basename(process.cwd()), env: process.env.WEBSITE_AGENT || null, resumed,
+      mcp: !!JSON.parse(flag("--mcp-config") || "{}").mcpServers?.desk, promptTool: flag("--permission-prompt-tool") || null } } : {}) })
 }
 
 // A flag's values, up to the next flag (as the real CLI reads --allowedTools a b c).

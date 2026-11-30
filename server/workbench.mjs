@@ -51,7 +51,9 @@ export class Workbench {
 
   async choose(b) {
     if (!this.online()) return { ok: false, message: "The workbench is not running. Double-click review_agent.cmd to start it." }
-    const body = JSON.stringify({ id: String(b.id || ""), action: String(b.action || ""), text: String(b.text || "").slice(0, 20000) })
+    // Pictures are uploaded to the desk first; the workbench passes on only their references.
+    const images = Array.isArray(b.images) ? b.images.slice(0, 6).map((i) => ({ name: String(i?.name || "image").slice(0, 80), type: String(i?.type || ""), file: String(i?.file || "") })) : []
+    const body = JSON.stringify({ id: String(b.id || ""), action: String(b.action || ""), text: String(b.text || "").slice(0, 20000), ...(images.length ? { images } : {}) })
     try {
       const r = await fetch(this.link("/choose"), { method: "POST", body, headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000) })
       return r.ok ? { ok: true } : { ok: false, message: r.status === 409 ? "The workbench is busy or that button no longer applies. Wait a moment and try again." : `The workbench answered ${r.status}.` }

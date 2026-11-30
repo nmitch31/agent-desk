@@ -80,6 +80,8 @@ export function cleanProfile(p) {
       jsonSchema: p.jsonSchema && typeof p.jsonSchema === "object" ? p.jsonSchema : undefined,
       systemPrompt: typeof p.systemPrompt === "string" && p.systemPrompt ? p.systemPrompt : undefined,
       readOnly: !!p.readOnly, kind: String(p.kind || "").slice(0, 40) || undefined,
+      // The desk's question tool (mcp__desk__ask_user) for this run; the profile's allowedTools must still allow it.
+      ask: !!p.ask,
       // The caller may keep its own clock (the workbench counts only time the computer is awake); 0 = the desk's limit.
       timeoutMinutes: Number(p.timeoutMinutes) > 0 ? Math.min(Number(p.timeoutMinutes), 24 * 60) : undefined,
     },
@@ -194,7 +196,7 @@ export class Desk {
   // A run another program on this computer asked for (/api/run): a Claude message under its own profile, in a
   // conversation it names (a new one when `thread` is empty or unknown, kept under that id so it can come back to it).
   // `title` names a new conversation; `workbench` ties it to a review-workbench item so the page shows it there.
-  run({ text, thread, project, model, profile, title, workbench }) {
+  run({ text, thread, project, model, profile, title, workbench, images }) {
     const body = String(text || "").trim()
     if (!body) return { ok: false, message: "A run needs a message." }
     if (body.length > 400000) return { ok: false, message: "That message is over 400,000 characters." }
@@ -202,6 +204,8 @@ export class Desk {
     if (!pick) return { ok: false, message: `Unknown Claude model: ${model}` }
     const clean = cleanProfile(profile)
     if (clean.error) return { ok: false, message: clean.error }
+    const pics = this.uploadedImages(images)
+    if (pics.error) return { ok: false, message: pics.error }
     const proj = this.project(String(project || ""))
     if (project && !proj) return { ok: false, message: `Project ${project} is not in projects.json.` }
     const threadId = /^[0-9a-f-]{36}$/i.test(String(thread || "")) ? String(thread) : randomUUID()
@@ -214,7 +218,7 @@ export class Desk {
       this.store.state.meta[threadId] = { ...this.store.state.meta[threadId], workbench: { month: String(workbench.month || ""), item: String(workbench.item || "") } }
     }
     const shown = String(workbench?.shown || "").trim() // what the page shows as "You" (the full prompt stays in the run)
-    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown: short(shown, 4000) } : {}), model: pick, provider: "claude", at: now(), status: "queued", profile: clean.profile, ...(proj ? { project: proj.id } : {}) })
+    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown: short(shown, 4000) } : {}), ...(pics.list.length ? { images: pics.list } : {}), model: pick, provider: "claude", at: now(), status: "queued", profile: clean.profile, ...(proj ? { project: proj.id } : {}) })
     this.pump()
     return { ok: true, id, thread: threadId }
   }
@@ -295,6 +299,30 @@ export class Desk {
       writeFileSync(join(dir, file), img.bytes)
       return { name: img.name, type: img.type, file }
     })
+  }
+
+  // The page uploads pictures before it hands them to the workbench (whose own turns then name them): saved now,
+  // referred to by file name later.
+  uploadOnly({ images }) {
+    const pics = this.checkImages(images)
+    if (pics.error) return { ok: false, message: pics.error }
+    if (!pics.list.length) return { ok: false, message: "No images to upload." }
+    return { ok: true, images: this.saveImages(`u${randomBytes(6).toString("hex")}`, pics.list) }
+  }
+
+  // Pictures a run names by their uploaded file ([{ name, type, file }]), checked to exist.
+  uploadedImages(images) {
+    if (images == null) return { list: [] }
+    if (!Array.isArray(images) || images.length > IMAGE_COUNT) return { error: `At most ${IMAGE_COUNT} images per message.` }
+    const list = []
+    for (const img of images) {
+      const file = String(img?.file || "")
+      const path = this.uploadPath(file)
+      const type = Object.keys(IMAGE_TYPES).find((t) => file.endsWith(`.${IMAGE_TYPES[t]}`))
+      if (!path || !type || !existsSync(path)) return { error: `Unknown uploaded image: ${file}` }
+      list.push({ name: String(img?.name || "image").slice(0, 80), type, file })
+    }
+    return { list }
   }
 
   uploadPath(file) { return /^[\w-]+\.(png|jpg|gif|webp)$/.test(file) ? join(this.config.data, "uploads", file) : "" }
@@ -481,7 +509,11 @@ export class Desk {
     const resume = this.sameProvider(r).length > 0
     const args = ["-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages",
       "--verbose", "--include-partial-messages", "--permission-mode", p.permissionMode]
-    if (p.systemPrompt) args.push("--append-system-prompt", p.systemPrompt)
+    // A profile that asks for the question tool gets the desk's MCP server, but no permission prompts: its rules stay exact.
+    const token = this.askToken(r)
+    const system = [p.systemPrompt, token ? ASK_NOTE : ""].filter(Boolean).join("\n\n")
+    if (system) args.push("--append-system-prompt", system)
+    if (token) args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token } } } }))
     // These flags take several values each, so every list ends at the next flag (the message goes in on stdin).
     if (p.allowedTools.length) args.push("--allowedTools", ...p.allowedTools)
     if (p.disallowedTools.length) args.push("--disallowedTools", ...p.disallowedTools)
@@ -648,7 +680,7 @@ export class Desk {
   // Each normal Claude run gets its own token; the MCP server shows it on /api/ask and /api/ask/wait. Only runs the page
   // started get the server (a profile run keeps exactly its own program's rules), and only once the desk is listening.
   askToken(r) {
-    if (!this.askUrl || r.profile || this.providerOf(r) !== "claude") return ""
+    if (!this.askUrl || (r.profile && !r.profile.ask) || this.providerOf(r) !== "claude") return ""
     this.tokens ||= new Map()
     for (const [t, id] of this.tokens) if (id === r.id) return t
     const t = randomBytes(24).toString("hex")
