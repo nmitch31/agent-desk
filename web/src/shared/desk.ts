@@ -54,7 +54,7 @@ export interface Request {
   run?: { kind?: string; readOnly?: boolean } // a run another program started under its own rules (the workbench's Discuss / Implement / Adjust)
 }
 
-export interface Project { id: string; name: string; path: string; maxRunning: number; missing?: boolean }
+export interface Project { id: string; name: string; path: string; maxRunning: number; missing?: boolean; start: string } // start: the Start project text
 
 // stepFrom is the index of steps[0] in the run's whole transcript.
 export interface Detail extends Request { steps?: Step[]; stepFrom?: number; stepCount?: number; draft?: string; stderr?: string }

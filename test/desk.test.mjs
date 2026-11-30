@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
-import { loadConfig } from "../server/config.mjs"
+import { loadConfig, loadProjects, startText } from "../server/config.mjs"
 import { structuredText } from "../server/desk.mjs"
 import { createDesk } from "../server/index.mjs"
 import { addPermissions, confirmKind } from "../server/permissions.mjs"
@@ -89,7 +89,8 @@ describe("desk end to end with a fake claude", () => {
     await new Promise((r) => server.listen(0, "127.0.0.1", r))
     base = `http://127.0.0.1:${server.address().port}`
   })
-  after(() => { desk.stopAll(); server.close(); rmSync(dir, { recursive: true, force: true }) })
+  // Windows keeps a just-stopped run's folder busy for a moment, so the cleanup waits and retries.
+  after(async () => { desk.stopAll(); server.close(); await new Promise((r) => setTimeout(r, 500)); rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }) })
 
   const post = (path, body, headers = { "X-Desk": "1" }) =>
     fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) })
@@ -199,6 +200,7 @@ describe("desk end to end with a fake claude", () => {
     assert.equal(rb.project, "alpha")
     const full = await (await fetch(`${base}/api/request/${b.id}`)).json()
     assert.match(full.result, /ran in alpha; told about Alpha/)
+    assert.equal((await state()).projects.find((p) => p.id === "alpha").start, "Connect to the Alpha project and read the memory files. Pull from origin so local is up to date.")
 
     // A follow-up stays in the conversation's project, whatever project it names.
     const f = await (await post("/api/send", { text: "follow up", model: "opus", thread: b.thread, project: "ghost" })).json()
@@ -527,6 +529,15 @@ describe("permission confirmation", () => {
 })
 
 describe("config", () => {
+  it("gives each project a starter: its own start text, or the standard one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "desk-start-"))
+    writeFileSync(join(dir, "p.json"), JSON.stringify([{ id: "a", name: "Alpha", path: dir }, { id: "b", name: "Beta", path: dir, start: "Connect to Beta, check out dev and pull." }]))
+    const [a, b] = loadProjects(join(dir, "p.json"))
+    assert.equal(startText(a), "Connect to the Alpha project and read the memory files. Pull from origin so local is up to date.")
+    assert.equal(startText(b), "Connect to Beta, check out dev and pull.")
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   it("hides OpenAI models when the Codex CLI is missing or switched off", () => {
     assert.deepEqual(Object.keys(loadConfig({ DESK_CODEX: "/nonexistent/codex", DESK_OPENAI_MODELS: "gpt-x" }).models), ["opus", "sonnet", "haiku"])
     assert.deepEqual(Object.keys(loadConfig({ DESK_CODEX: FAKE_CODEX, DESK_OPENAI_MODELS: "off" }).models), ["opus", "sonnet", "haiku"])

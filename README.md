@@ -148,6 +148,7 @@ A new conversation picks its project under the message box; its follow-ups stay 
 | `maxRunning` | How many of its conversations run at once (default 1, so two runs never edit the same repo together) |
 | `addDirs` | Extra folders its Claude runs may use (`--add-dir`) |
 | `notes` | Extra instructions for every run in the project |
+| `start` | What **Start project** (or `/start`) sends to begin a conversation; default: "Connect to the <name> project and read the memory files. Pull from origin so local is up to date." |
 
 ### Permissions
 

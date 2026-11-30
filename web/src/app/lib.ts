@@ -67,6 +67,9 @@ export function modelOptions(models: Record<string, string>, providers: Record<s
 }
 export const modelName = (models: Record<string, string>, key: string) => models[key] || key
 
+// The project's starter text (Start project, /start), or "" without a project.
+export const startOf = (state: { projects: { id: string; missing?: boolean; start: string }[] }, project: string) => state.projects.find((p) => p.id === project && !p.missing)?.start || ""
+
 export const projectName = (projects: { id: string; name: string }[], id: string) => projects.find((p) => p.id === id)?.name || ""
 
 // The project picker's choices: no project, then every project (a missing folder is marked).

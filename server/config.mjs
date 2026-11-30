@@ -83,6 +83,9 @@ export function loadConfig(env = process.env) {
 // Each one's runs start in its own folder, so its CLAUDE.md and .claude/settings.json apply; `read` names files the
 // agent reads before it changes anything; `maxRunning` (default 1) is how many of its conversations may run at once,
 // so two runs never edit the same repo together; `addDirs` are extra folders its Claude runs may use.
+// The standard starter for a project: connect, read its memory, and bring the local copy up to date.
+export const startText = (p) => p.start || `Connect to the ${p.name} project and read the memory files. Pull from origin so local is up to date.`
+
 export function loadProjects(file) {
   if (!existsSync(file)) return []
   let list
@@ -102,6 +105,8 @@ export function loadProjects(file) {
       addDirs: (Array.isArray(p.addDirs) ? p.addDirs : []).map((x) => tilde(String(x))),
       maxRunning: Number.isInteger(p.maxRunning) && p.maxRunning > 0 ? p.maxRunning : 1,
       notes: p.notes ? String(p.notes) : "",
+      // What the page's Start project button (and /start) sends; empty = the standard starter (startText).
+      start: p.start ? String(p.start).trim().slice(0, 4000) : "",
     }
   })
 }

@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 import { filterThreads, isActive, useDesk, type Filter, type State, type Thread } from "@/shared/desk"
 import { flash as showFlash, saveModel, saveTitle, sendMessage } from "@/shared/actions"
 import type { Pic } from "./app/attach"
+import { startOf } from "./app/lib"
 import { Composer } from "./app/Composer"
 import { Conversation } from "./app/Conversation"
 import { IDEAS } from "./app/lib"
@@ -174,15 +175,21 @@ export default function App() {
   const model = modelPick ?? state.chosenModel
   // A new conversation starts in the project picked for it; with the list filtered to one project, that one.
   const project = state.projects.some((p) => p.id === newProject) ? newProject : ""
-  const send = async () => {
-    const body = text.trim()
+  const send = async (override?: string) => {
+    const body = (override ?? text).trim()
     if ((!body && !pics.length) || sending) return
     const sentFrom = current
-    const done = () => { saveDraft(sentFrom, ""); setTextState("") }
+    const done = () => { if (override === undefined) { saveDraft(sentFrom, ""); setTextState("") } }
     // The few commands the page handles itself, as the terminal does for its own window.
-    const cmd = /^\/(clear|new|model|rename)(?:\s+([\s\S]*))?$/.exec(body)
+    const cmd = /^\/(clear|new|model|rename|start)(?:\s+([\s\S]*))?$/.exec(body)
     if (cmd && !pics.length) {
       const arg = (cmd[2] || "").trim()
+      if (cmd[1] === "start") {
+        const starter = startOf(state, t ? t.project : project)
+        if (!starter) { showFlash(t ? "This conversation has no project to start." : "Pick a project first, then /start."); return }
+        done()
+        return send(starter)
+      }
       if (cmd[1] === "clear" || cmd[1] === "new") { done(); startNew(); showFlash("New conversation."); return }
       if (cmd[1] === "model") {
         const want = arg.toLowerCase()
@@ -211,7 +218,8 @@ export default function App() {
   }
   const composer = (
     <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={setModelPick} project={project} setProject={setNewProject}
-      flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics} />
+      flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
+      onStart={() => void send(startOf(state, project))} />
   )
   const startNew = () => { select(null); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
 

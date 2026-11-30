@@ -8,6 +8,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, wri
 import { join } from "node:path"
 
 import { deskSettingsFile } from "./permissions.mjs"
+import { startText } from "./config.mjs"
 import { killTree, resolveCommand } from "./platform.mjs"
 import { codexContext, linksFrom, modelLabel, needsFromReply, readProgress, ruleFor, short, toolDetail } from "./progress.mjs"
 
@@ -803,7 +804,7 @@ export class Desk {
       generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
       chosenModel: this.chosenModel(), style: s.style === "handoff" ? "handoff" : "careful", timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
-      projects: (this.config.projects || []).map(({ id, name, path, maxRunning, missing }) => ({ id, name, path, maxRunning, missing })),
+      projects: (this.config.projects || []).map((p) => ({ id: p.id, name: p.name, path: p.path, maxRunning: p.maxRunning, missing: p.missing, start: startText(p) })),
     }
   }
 

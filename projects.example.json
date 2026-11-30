@@ -7,7 +7,8 @@
       "read": ["~/notes/my-website.md"],
       "maxRunning": 1,
       "addDirs": [],
-      "notes": "Work on the dev branch, never main."
+      "notes": "Work on the dev branch, never main.",
+      "start": "Connect to the My website project and read the memory files. Check out dev and pull from origin so local is up to date."
     },
     {
       "id": "research",

@@ -1,6 +1,6 @@
 // The message box, the model picker and the conversation's actions next to Send.
 import { useEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react"
-import { Archive, ArchiveRestore, ArrowUp, ImagePlus, Keyboard, ShieldPlus, X } from "lucide-react"
+import { Archive, ArchiveRestore, ArrowUp, ImagePlus, Keyboard, Play, ShieldPlus, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
@@ -8,7 +8,7 @@ import { type State, type Thread } from "@/shared/desk"
 import { archive, flash as showFlash, saveModel, saveStyle } from "@/shared/actions"
 import { cn } from "@/lib/utils"
 import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
-import { lastModelRun, modelName, modelOptions, projectName, projectOptions } from "./lib"
+import { lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
 import { PermissionPanel } from "./Permission"
 import Select10 from "./ui/select-10"
 import Textarea14 from "./ui/textarea-14"
@@ -36,7 +36,7 @@ function ModeSwitch({ state }: { state: State }) {
   )
 }
 
-export function Composer({ t, state, text, setText, model, setModel, project, setProject, flash, boxRef, onSend, sending, onArchived, pics, setPics }: {
+export function Composer({ t, state, text, setText, model, setModel, project, setProject, flash, boxRef, onSend, sending, onArchived, pics, setPics, onStart }: {
   t: Thread | null
   state: State
   text: string
@@ -52,6 +52,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
   onArchived: () => void
   pics: Pic[]
   setPics: (p: Pic[]) => void
+  onStart: () => void // sends the project's starter (Start project, /start)
 }) {
   const last = t ? lastModelRun(t) : undefined
   const switched = !!last && (last.provider || "claude") !== (state.providers[model] || "claude")
@@ -159,6 +160,12 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
         {!t && state.projects.length > 0 && (
           <Select10 label="Project" value={project || "none"} onValueChange={(v) => setProject(v === "none" ? "" : v)}
             groups={projectOptions(state.projects)} title="The folder this conversation runs in. Its follow-ups stay in the same project." />
+        )}
+        {!t && startOf(state, project) && (
+          <Button type="button" variant="outline" size="xs" className="gap-1 rounded-full" disabled={sending}
+            title={`Sends: "${startOf(state, project)}"`} onClick={onStart}>
+            <Play className="size-3.5" /> Start project
+          </Button>
         )}
         <ModeSwitch state={state} />
         <Select10 label="Model" value={model} onValueChange={(v) => { setModel(v); void saveModel(v) }}
