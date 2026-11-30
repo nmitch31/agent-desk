@@ -95,6 +95,8 @@ export class Progress {
     this.results = [] // one per turn: a message sent into a running reply can start another turn in the same run
     this.echoes = 0 // user messages the run has read (--replay-user-messages), the first one included
     this.resultAfterEcho = false // the newest event of note is a result, not a message still being answered
+    this.localOut = "" // a built-in command's own output (/compact, /context...), which has no model reply
+    this.commands = null // the slash commands this run offers (its init event)
   }
 
   feed(line) {
@@ -111,7 +113,11 @@ export class Progress {
       if (!event.parent_tool_use_id) this.stream(event.event || {})
       return
     }
-    if (kind === "system" && event.subtype === "init") this.modelId = event.model || this.modelId
+    if (kind === "system" && event.subtype === "init") {
+      this.modelId = event.model || this.modelId
+      if (Array.isArray(event.slash_commands)) this.commands = event.slash_commands.map(String)
+    }
+    if (kind === "system" && event.subtype === "compact_boundary") this.steps.push({ say: "(The conversation was compacted: earlier turns are now a summary.)" })
     if (kind === "assistant") {
       const message = event.message || {}
       if (!event.parent_tool_use_id) {
@@ -146,8 +152,12 @@ export class Progress {
     } else if (kind === "user" && event.parent_tool_use_id) {
       // Inside a subagent: only its tool results matter (its opening message is the Agent step's prompt).
       this.attachResults(event.message?.content)
+    } else if (kind === "user" && event.isSynthetic) {
+      // Written by Claude Code itself (the summary after /compact), not by the person.
     } else if (kind === "user") {
       const content = event.message?.content
+      const local = typeof content === "string" && /^<local-command-(stdout|stderr)>([\s\S]*?)<\/local-command-(stdout|stderr)>/.exec(content.trim())
+      if (local) this.localOut = local[2].trim() || this.localOut
       if (typeof content === "string" || event.isReplay) {
         // A message from the person: the first is the request itself, later ones were sent into the running reply.
         this.echoes++
@@ -276,6 +286,8 @@ export class Progress {
       draft: this.result && this.resultAfterEcho ? "" : this.draft.slice(-DRAFT_KEEP),
       echoes: this.echoes,
       answered: this.resultAfterEcho,
+      localOut: this.localOut,
+      commands: this.commands,
       usage: {
         modelId: this.modelId, contextTokens: this.contextTokens, contextWindow: this.contextWindow,
         tokens, outputTokens, browserCalls: this.browserCalls, subagents: this.subagents,

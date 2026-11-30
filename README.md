@@ -158,6 +158,20 @@ Nobody is at a terminal to approve prompts, so the permission mode decides what 
 
 The built-in instructions also tell every run that your message approves only the actions it names, and to ask before anything destructive, irreversible, or sent on your behalf.
 
+#### Questions and live permission prompts
+
+Each Claude run the page starts gets the desk's own small MCP server (`server/desk-mcp.mjs`, passed with `--mcp-config`), which reaches you on the page the way the terminal does:
+
+- **Questions.** Headless runs have no `AskUserQuestion`, so the run is given `mcp__desk__ask_user` instead (same shape: 1 to 4 questions, 2 to 4 options each, multi-select). The question appears as a card in the working reply, the conversation counts as "needs you", and the run waits until you pick an option or type your own answer.
+- **Permission prompts.** The server is also the run's `--permission-prompt-tool`: whenever Claude Code would ask before an action, a card shows the tool and what it would do, with **Allow once**, **Deny** (with an optional reason sent back to Claude) and **Always allow…** (allows it now and opens Add permission with the matching rule). In `auto` mode the classifier approves most actions itself, so these appear only for what it would otherwise ask about.
+
+The server talks only to this desk, with a token made for that one run; it ends with the run. A question or prompt may wait as long as the run may last. Runs started by other programs (a profile, such as the workbench's) do not get it: they keep exactly their own rules.
+
+#### Pictures and slash commands
+
+- Paste, drop or pick up to 6 images (PNG, JPEG, GIF, WebP, 5 MB each) into the message box. Claude gets them as image blocks; Codex with `-i`. They are kept under `data/uploads` and shown on the message.
+- Type `/` for a menu of the slash commands and skills Claude offers in that project (read from its runs). They are sent as typed, as in the terminal: `/compact`, `/context`, `/usage`, skills such as `/code-review` all work, and a built-in command's own output becomes the reply. `/clear` (or `/new`), `/model <name>` and `/rename <title>` are handled by the page, since they change the terminal's own window there.
+
 #### Add permission
 
 When a run is refused something you do want it to do, press **Allow this** next to the refused action, or **Add permission** under the message box.

@@ -44,7 +44,9 @@ export interface Request {
   links?: Link[]
   lastStep?: Step | null
   stopRequested?: boolean
-  steers?: { text: string; at: string }[] // messages sent into the run while it worked
+  steers?: { text: string; at: string; images?: Picture[] }[] // messages sent into the run while it worked
+  images?: Picture[] // pictures sent with the message
+  asking?: Ask[] // questions or permission prompts the running reply is waiting on
   project?: string // id of the project the conversation belongs to
   kind?: "review" | "overflow" // a Codex second opinion, or Codex taking over after Claude's usage limit
   limited?: boolean // this Claude reply was stopped by the usage limit
@@ -71,6 +73,15 @@ function mergeSteps(had: Detail, next: Detail): Detail {
   return { ...next, stepFrom: hadFrom, steps: [...keep, ...(next.steps || [])] }
 }
 
+export interface Picture { name: string; type: string; file: string }
+
+export interface AskOption { label: string; description?: string }
+export interface AskQuestion { question: string; header?: string; multiSelect?: boolean; options: AskOption[] }
+// A running reply waiting on the person: multiple-choice questions, or a permission prompt.
+export type Ask =
+  | { id: string; at: string; kind: "question"; payload: { questions: AskQuestion[] } }
+  | { id: string; at: string; kind: "permission"; payload: { tool: string; what: string; description?: string; rule?: string } }
+
 export interface State {
   generatedAt: string
   requests: Request[] // newest first
@@ -84,6 +95,7 @@ export interface State {
   maxParallel: number
   workdir: string
   permissionMode: string
+  commands: Record<string, string[]> // the slash commands Claude offered, per project ("" = none)
   codex: string | null // the Codex model for second opinions and taking over (null: Codex is not set up)
   projects: Project[]
   meta: Record<string, { workbench?: { month: string; item: string } }> // per conversation
@@ -101,7 +113,7 @@ export interface Thread {
   chip: Request // the running reply, else the newest message
   active: boolean
   archived: boolean
-  needs: { id: string; items: string[] } | null
+  needs: { id: string; items: string[]; asking?: boolean } | null // asking: a running reply waits on a question or permission
   refused: number
   usage: Usage
   when: string
@@ -134,7 +146,11 @@ export function group(state: State): Thread[] {
     const last = items[items.length - 1]
     const chip = items.find((r) => r.status === "running") || last
     const finished = [...items].reverse().find((r) => r.status === "done" || r.status === "failed")
-    const needs = finished?.needs?.length ? { id: finished.id, items: finished.needs } : null
+    // A reply waiting on a question or a permission prompt needs you before anything else.
+    const waiting = items.find((r) => r.asking?.length)
+    const needs = waiting
+      ? { id: waiting.id, asking: true, items: waiting.asking!.map((a) => (a.kind === "permission" ? `Allow ${a.payload.tool}: ${a.payload.what || "this action"}?` : a.payload.questions.map((q) => q.question).join(" / "))) }
+      : finished?.needs?.length ? { id: finished.id, items: finished.needs } : null
     return {
       id, items, first: items[0], last, chip, needs,
       title: state.titles[id] || items[0].text,

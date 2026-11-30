@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 import { askReview, openPermission, overflowToCodex, stopRequest } from "@/shared/actions"
 import { ago, duration, fmtTok, local, type Detail, type Request, type Thread } from "@/shared/desk"
 import { queuedWhy, shortTool, stepText } from "./lib"
+import { AskCards } from "./Ask"
 import { Transcript } from "./Transcript"
 import { AuthorMark, Markdown, StatusBadge } from "./parts"
 import Alert25 from "./ui/alert-25"
@@ -22,9 +23,24 @@ export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest
       <Rail mark={<AuthorMark />}>
         <div className="mb-1 text-xs text-muted-foreground">You · {local(r.at)}</div>
         <div className="w-fit max-w-full rounded-2xl rounded-tl-sm bg-muted px-3.5 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{r.text}</div>
+        {r.images?.length ? <Pictures id={r.id} images={r.images} /> : null}
       </Rail>
       <Reply t={t} r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} slots={slots} latest={latest} wait={wait} codex={codex} />
     </article>
+  )
+}
+
+// Pictures sent with a message, as thumbnails that open full size.
+function Pictures({ id, images }: { id: string; images: { name: string }[] }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      {images.map((img, n) => (
+        <a key={n} href={`/api/upload/${id}/${n}`} target="_blank" rel="noreferrer" title={img.name}
+          className="block overflow-hidden rounded-lg border bg-muted transition-opacity hover:opacity-90">
+          <img src={`/api/upload/${id}/${n}`} alt={img.name} loading="lazy" className="h-24 w-auto max-w-[12rem] object-cover" />
+        </a>
+      ))}
+    </div>
   )
 }
 
@@ -181,6 +197,7 @@ function Live({ r, d, now, timeoutSeconds }: { r: Request; d?: Detail; now: numb
   const draft = d?.draft || ""
   return (
     <div className="flex flex-col gap-3">
+      {r.asking?.length ? <AskCards asks={r.asking} /> : null}
       <div className="rounded-xl bg-muted/60 px-3 py-2.5">
         <LabeledProgressIndicator label={stepText(last)} progress={used / timeoutSeconds} warn={left <= 10} />
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">

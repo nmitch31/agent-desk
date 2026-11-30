@@ -7,6 +7,15 @@ import Button37 from "./ui/button-37"
 export function NeedsBox({ t }: { t: Thread }) {
   if (!t.needs) return null
   const n = t.needs
+  if (n.asking) {
+    return (
+      <Alert24 className="ring-1 ring-yellow-500/40" title="It is waiting for your answer" description="Answer in the working reply; it carries on once you do.">
+        <ul className="list-disc space-y-1.5 pl-5 text-[14px] leading-snug">
+          {n.items.map((item, i) => <li key={i} className="pl-1 [overflow-wrap:anywhere]">{item}</li>)}
+        </ul>
+      </Alert24>
+    )
+  }
   return (
     <Alert24
       className="ring-1 ring-yellow-500/40"

@@ -5,7 +5,8 @@ import { Sparkles, Volume2, VolumeX } from "lucide-react"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { filterThreads, isActive, useDesk, type Filter, type State, type Thread } from "@/shared/desk"
-import { flash as showFlash, sendMessage } from "@/shared/actions"
+import { flash as showFlash, saveModel, saveTitle, sendMessage } from "@/shared/actions"
+import type { Pic } from "./app/attach"
 import { Composer } from "./app/Composer"
 import { Conversation } from "./app/Conversation"
 import { IDEAS } from "./app/lib"
@@ -70,6 +71,7 @@ export default function App() {
   const [text, setTextState] = useState(() => loadDraft(current))
   const setText = (v: string) => { setTextState(v); saveDraft(current, v) }
   const [sending, setSending] = useState(false)
+  const [pics, setPics] = useState<Pic[]>([])
   const [modelPick, setModelPick] = useState<string | null>(null)
   const box = useRef<HTMLTextAreaElement>(null)
 
@@ -174,21 +176,42 @@ export default function App() {
   const project = state.projects.some((p) => p.id === newProject) ? newProject : ""
   const send = async () => {
     const body = text.trim()
-    if (!body || sending) return
+    if ((!body && !pics.length) || sending) return
     const sentFrom = current
+    const done = () => { saveDraft(sentFrom, ""); setTextState("") }
+    // The few commands the page handles itself, as the terminal does for its own window.
+    const cmd = /^\/(clear|new|model|rename)(?:\s+([\s\S]*))?$/.exec(body)
+    if (cmd && !pics.length) {
+      const arg = (cmd[2] || "").trim()
+      if (cmd[1] === "clear" || cmd[1] === "new") { done(); startNew(); showFlash("New conversation."); return }
+      if (cmd[1] === "model") {
+        const want = arg.toLowerCase()
+        const id = Object.keys(state.models).find((k) => k.toLowerCase() === want) || Object.keys(state.models).find((k) => want && state.models[k].toLowerCase().includes(want))
+        if (!id) { showFlash(`Models: ${Object.keys(state.models).join(", ")}`); return }
+        setModelPick(id); void saveModel(id); done(); showFlash(`Model: ${state.models[id]}`); return
+      }
+      if (cmd[1] === "rename") {
+        if (!t) { showFlash("Rename works in a conversation."); return }
+        if (!arg) { showFlash("Type the new name after /rename."); return }
+        const res = await saveTitle(t.id, arg)
+        if (res?.ok) done()
+        return
+      }
+    }
     setSending(true)
     try {
-      const res = await sendMessage(body, model, t ? t.id : null, project)
+      const res = await sendMessage(body, model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })))
       if (!res?.ok) return
-      saveDraft(sentFrom, "")
-      setTextState("")
+      done()
+      for (const p of pics) URL.revokeObjectURL(p.url)
+      setPics([])
       if (res.thread) { setCurrent(res.thread); setPane("convo"); history.replaceState(null, "", `${location.pathname}#${res.thread}`) }
       showFlash("Sent. It starts within a second.")
     } finally { setSending(false) }
   }
   const composer = (
     <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={setModelPick} project={project} setProject={setNewProject}
-      flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} />
+      flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics} />
   )
   const startNew = () => { select(null); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
 

@@ -4,11 +4,12 @@
 // new one the messages it has not seen. Conversations answer one message at a time; up to maxParallel run at once.
 import { spawn } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
-import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { deskSettingsFile } from "./permissions.mjs"
 import { killTree, resolveCommand } from "./platform.mjs"
-import { codexContext, linksFrom, modelLabel, needsFromReply, readProgress, short } from "./progress.mjs"
+import { codexContext, linksFrom, modelLabel, needsFromReply, readProgress, ruleFor, short, toolDetail } from "./progress.mjs"
 
 const LIST_CUT = 600 // characters of each reply sent with the list; the page fetches the rest per message
 const KILL_GRACE_MS = 5000
@@ -45,7 +46,19 @@ function alive(pid) {
 const killGroup = killTree
 
 // One message on a Claude run's input (--input-format stream-json).
-const userLine = (text) => `${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`
+// The content is the text, or a list of text and image blocks.
+const userLine = (content) => `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`
+
+// Pictures sent with a message (pasted, dropped or picked on the page): kept under data/uploads, sent to Claude as
+// image blocks and to Codex with -i.
+const IMAGE_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }
+const IMAGE_MAX = 5 * 1024 * 1024
+const IMAGE_COUNT = 6
+
+// The desk's own MCP server (server/desk-mcp.mjs): multiple-choice questions and live permission prompts.
+const MCP_SCRIPT = join(import.meta.dirname, "desk-mcp.mjs")
+const ASK_NOTE = "To ask the user a multiple-choice question when you are blocked on a decision that is genuinely theirs, use the mcp__desk__ask_user tool (AskUserQuestion is not available here). It shows the question in Agent Desk and waits for their answer."
+const ASK_HOLD_MS = 25000 // how long one wait from the MCP server is held open before it asks again
 
 // A run profile: how a run started by another program on this computer (the review workbench, through /api/run) is
 // allowed to work, instead of the desk's own settings: its permission mode and exact tool rules, folders, environment,
@@ -92,6 +105,28 @@ export function structuredText(obj) {
   return out.join("\n\n---\n\n") || "(An empty answer.)"
 }
 
+// A permission prompt for the page: the tool, what it would do, and the rule that would allow it from now on.
+function permissionPrompt(payload) {
+  const tool = short(String(payload?.tool || "tool"), 80)
+  const input = payload?.input && typeof payload.input === "object" ? payload.input : {}
+  const what = String(input.command || input.file_path || input.path || input.url || input.pattern || toolDetail(input) || "").slice(0, 2000)
+  return { tool, what, description: short(String(input.description || ""), 300), rule: ruleFor(tool, input) || "" }
+}
+
+// Questions as ask_user sends them (AskUserQuestion's shape), checked and trimmed.
+function cleanQuestions(list) {
+  if (!Array.isArray(list) || !list.length) return { error: "ask_user needs at least one question." }
+  const questions = list.slice(0, 4).map((q) => ({
+    question: String(q?.question || "").slice(0, 1000),
+    header: String(q?.header || "").slice(0, 24),
+    multiSelect: !!q?.multiSelect,
+    options: (Array.isArray(q?.options) ? q.options : []).slice(0, 6).map((o) => (typeof o === "string" ? { label: o } : { label: String(o?.label || ""), description: String(o?.description || "") }))
+      .map((o) => ({ label: o.label.slice(0, 200), ...(o.description ? { description: o.description.slice(0, 600) } : {}) })).filter((o) => o.label),
+  })).filter((q) => q.question)
+  if (!questions.length) return { error: "ask_user needs at least one question." }
+  return { questions }
+}
+
 // The child's environment: without CLAUDECODE, so a desk started from inside a Claude Code session can still run it.
 function childEnv(extra) {
   const env = { ...process.env, ...extra }
@@ -119,9 +154,12 @@ export class Desk {
     this.pump()
   }
 
-  send({ text, model, thread, project }) {
-    const body = String(text || "").trim()
-    if (!body) return { ok: false, message: "Type a message first." }
+  send({ text, model, thread, project, images }) {
+    const pics = this.checkImages(images)
+    if (pics.error) return { ok: false, message: pics.error }
+    let body = String(text || "").trim()
+    if (!body && !pics.list.length) return { ok: false, message: "Type a message first." }
+    if (!body) body = pics.list.length === 1 ? "Look at the attached image." : "Look at the attached images."
     if (body.length > 20000) return { ok: false, message: "That message is over 20,000 characters." }
     const pick = this.models[model] ? model : this.chosenModel()
     if (thread && !this.store.thread(thread).length) return { ok: false, message: "That conversation no longer exists." }
@@ -130,7 +168,7 @@ export class Desk {
     if (thread) {
       const items = this.store.thread(thread)
       const running = items.find((r) => r.status === "running")
-      if (running && running.model === pick && !items.some((r) => r.status === "queued") && this.steer(running, body)) {
+      if (running && running.model === pick && !items.some((r) => r.status === "queued") && this.steer(running, body, pics.list)) {
         return { ok: true, id: running.id, thread, steered: true, message: "Sent to the working reply: it reads this after its current step." }
       }
     }
@@ -147,7 +185,8 @@ export class Desk {
     const id = randomBytes(6).toString("hex")
     const threadId = thread || randomUUID()
     if (this.store.state.archived[threadId]) { delete this.store.state.archived[threadId] }
-    this.store.add({ id, thread: threadId, text: body, model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(where ? { project: where } : {}) })
+    const saved = this.saveImages(id, pics.list)
+    this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(where ? { project: where } : {}) })
     this.pump()
     return { ok: true, id, thread: threadId }
   }
@@ -230,12 +269,62 @@ export class Desk {
 
   // Write a message into a running Claude run's input. False when that run cannot take one (Codex, stopping, or its
   // input already closed because it finished).
-  steer(r, text) {
+  // Pictures from the page, checked: [{ name, type, data (base64) }] -> { list } or { error }.
+  checkImages(images) {
+    if (images == null) return { list: [] }
+    if (!Array.isArray(images)) return { error: "Images must be a list." }
+    if (images.length > IMAGE_COUNT) return { error: `At most ${IMAGE_COUNT} images per message.` }
+    const list = []
+    for (const img of images) {
+      const type = String(img?.type || "")
+      if (!IMAGE_TYPES[type]) return { error: "Only PNG, JPEG, GIF and WebP images can be attached." }
+      const bytes = Buffer.from(String(img?.data || ""), "base64")
+      if (!bytes.length) return { error: "An attached image was empty." }
+      if (bytes.length > IMAGE_MAX) return { error: "Each image must be under 5 MB." }
+      list.push({ name: String(img?.name || "image").replace(/[^\w. -]/g, "_").slice(0, 80) || "image", type, bytes })
+    }
+    return { list }
+  }
+
+  saveImages(key, list) {
+    if (!list.length) return []
+    const dir = join(this.config.data, "uploads")
+    mkdirSync(dir, { recursive: true })
+    return list.map((img, n) => {
+      const file = `${key}-${n}.${IMAGE_TYPES[img.type]}`
+      writeFileSync(join(dir, file), img.bytes)
+      return { name: img.name, type: img.type, file }
+    })
+  }
+
+  uploadPath(file) { return /^[\w-]+\.(png|jpg|gif|webp)$/.test(file) ? join(this.config.data, "uploads", file) : "" }
+
+  // A picture a message carries, for the page: its type and bytes (null when unknown).
+  upload(id, n) {
+    const r = this.store.find(id)
+    const all = [...(r?.images || []), ...(r?.steers || []).flatMap((s) => s.images || [])]
+    const img = all[n]
+    const path = img && this.uploadPath(img.file)
+    if (!path || !existsSync(path)) return null
+    return { type: img.type, body: readFileSync(path) }
+  }
+
+  // What Claude is sent: the text alone, or the text and its pictures as image blocks.
+  content(text, images = []) {
+    const blocks = images.map((img) => {
+      const path = this.uploadPath(img.file)
+      return path && existsSync(path) ? { type: "image", source: { type: "base64", media_type: img.type, data: readFileSync(path).toString("base64") } } : null
+    }).filter(Boolean)
+    return blocks.length ? [{ type: "text", text }, ...blocks] : text
+  }
+
+  steer(r, text, pics = []) {
     const job = this.jobs.get(r.id)
     if (!job || !job.open || r.stopRequested || this.providerOf(r) !== "claude") return false
-    try { job.child.stdin.write(userLine(text)) } catch { return false }
+    const images = this.saveImages(`${r.id}-s${(r.steers || []).length}`, pics)
+    try { job.child.stdin.write(userLine(this.content(text, images))) } catch { return false }
     job.sent++
-    this.store.update(r.id, { steers: [...(r.steers || []), { text, at: now() }] })
+    this.store.update(r.id, { steers: [...(r.steers || []), { text, at: now(), ...(images.length ? { images } : {}) }] })
     this.onChange()
     return true
   }
@@ -354,7 +443,8 @@ export class Desk {
     const unseen = earlier.slice(from).filter((x) => x.result && (x.status === "done" || x.status === "stopped"))
     let text = r.text
     if (unseen.length) {
-      const asked = (x) => [x.text, ...(x.steers || []).map((s) => s.text)].join("\n\n(Added while it worked:)\n")
+      const pics = (x) => (x.images?.length ? `\n[${x.images.length} image${x.images.length === 1 ? "" : "s"} attached]` : "")
+      const asked = (x) => [x.text + pics(x), ...(x.steers || []).map((s) => s.text + pics(s))].join("\n\n(Added while it worked:)\n")
       let story = unseen.map((x) => `User:\n${asked(x)}\n\nReply (${x.modelLabel || x.model}):\n${x.result}`).join("\n\n---\n\n")
       if (story.length > HANDOVER_KEEP) story = `[earlier messages left out]\n${story.slice(-HANDOVER_KEEP)}`
       text = `Earlier in this conversation, answered by another model. Treat it as context you already know; do not redo that work.\n\n${story}\n\n---\n\nThe user's new message:\n${r.text}`
@@ -371,7 +461,8 @@ export class Desk {
     const mine = this.sameProvider(r)
     const session = mine.length ? mine[mine.length - 1].session : ""
     const mode = this.config.permissionMode
-    const args = ["exec", ...(session ? ["resume"] : []), "--json", "--skip-git-repo-check", "--model", r.model]
+    const images = (r.images || []).map((img) => this.uploadPath(img.file)).filter((p) => p && existsSync(p))
+    const args = ["exec", ...(session ? ["resume"] : []), ...images.flatMap((p) => ["-i", p]), "--json", "--skip-git-repo-check", "--model", r.model]
     // A second opinion reads only: a read-only sandbox, and no approval to ask for anything more.
     if (r.readOnly) args.push("-c", "sandbox_mode='read-only'", "-c", "approval_policy='never'")
     else if (mode === "bypassPermissions") args.push("--dangerously-bypass-approvals-and-sandbox")
@@ -409,10 +500,16 @@ export class Desk {
     // back, which tells the desk the run has read it (and puts it in the transcript where it landed).
     const args = ["-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages",
       "--verbose", "--include-partial-messages",
-      "--permission-mode", this.config.permissionMode, "--append-system-prompt", this.systemPrompt(r)]
+      "--permission-mode", this.config.permissionMode, "--append-system-prompt", this.askToken(r) ? `${this.systemPrompt(r)}\n\n${ASK_NOTE}` : this.systemPrompt(r)]
     if (this.config.effort) args.push("--effort", this.config.effort)
     // Rules added from the page for "this desk's runs only" (permissions.mjs).
     if (existsSync(deskSettingsFile(this.config))) args.push("--settings", deskSettingsFile(this.config))
+    // The desk's MCP server: questions (ask_user) and Claude Code's permission prompts (approve) reach the page.
+    const token = this.askToken(r)
+    if (token) {
+      const server = { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token } }
+      args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: server } }), "--permission-prompt-tool", "mcp__desk__approve")
+    }
     for (const dir of this.project(r.project)?.addDirs || []) args.push("--add-dir", dir)
     args.push(...(resume ? ["--resume", r.thread] : ["--session-id", r.thread]), ...this.config.extraArgs)
     return args
@@ -427,7 +524,8 @@ export class Desk {
       const [program, ...lead] = resolveCommand(binary)
       child = spawn(program, [...lead, ...this.args(r)], {
         cwd: this.cwd(r), detached: true, windowsHide: true, stdio: ["pipe", out, err],
-        env: childEnv({ ...(r.profile?.env || {}), DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread }),
+        // An MCP tool call (a question, a permission prompt) may wait for the person as long as the run may last.
+        env: childEnv({ ...(r.profile?.env || {}), DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread, MCP_TOOL_TIMEOUT: String(this.limitSeconds(r) * 1000) }),
       })
     } catch (e) {
       closeSync(out); closeSync(err)
@@ -449,7 +547,7 @@ export class Desk {
     if (this.providerOf(r) !== "claude") { child.stdin.end(this.prompt(r)); return }
     // Claude: send the message and keep the input open. Once the run has answered every message it was sent (its newest
     // event is a result and it has read them all), close the input and it exits.
-    child.stdin.write(userLine(this.prompt(r)))
+    child.stdin.write(userLine(this.content(this.prompt(r), r.images || [])))
     job.open = true
     job.sent = 1
     job.watch = setInterval(() => {
@@ -473,6 +571,7 @@ export class Desk {
     clearInterval(job.watch)
     job.open = false
     this.jobs.delete(id)
+    this.endAsks(id)
     const r = this.store.find(id)
     const p = readProgress(this.store.runFile(id))
     const res = p.result
@@ -491,7 +590,8 @@ export class Desk {
     const res = p.result
     // A run with a structured answer (--json-schema) replies with that JSON; the page shows it as readable text.
     const answer = r.profile?.jsonSchema ? structuredText(res?.raw?.structured_output) : ""
-    const text = answer || res?.text || error || (status === "stopped" ? "Stopped before it finished." : "")
+    // A built-in command such as /compact replies with its own output and no text of the model's.
+    const text = answer || res?.text || p.localOut || error || (status === "stopped" ? "Stopped before it finished." : "")
     const openai = this.providerOf(r) === "openai"
     const session = p.session || (openai ? undefined : r.session)
     // Codex events carry no model name, run time or context size: the label is the picker's, the time is measured here
@@ -510,6 +610,8 @@ export class Desk {
       limited: !openai && status === "failed" && hitLimit(res?.raw, text) ? true : undefined,
     }
     this.store.update(r.id, patch)
+    // The slash commands Claude offers in this project (its skills differ by folder), for the page's / menu.
+    if (p.commands?.length) (this.store.state.commands ||= {})[r.project || ""] = p.commands.slice(0, 300)
     if (status === "done" && this.config.autoTitle && !this.store.state.titles[r.thread] && this.store.thread(r.thread)[0].id === r.id) {
       this.makeTitle(r)
     }
@@ -542,6 +644,85 @@ export class Desk {
     } catch { /* keep the stand-in title */ }
   }
 
+  // ---- Questions and permission prompts from a running Claude run (its desk MCP server) ----
+  // Each normal Claude run gets its own token; the MCP server shows it on /api/ask and /api/ask/wait. Only runs the page
+  // started get the server (a profile run keeps exactly its own program's rules), and only once the desk is listening.
+  askToken(r) {
+    if (!this.askUrl || r.profile || this.providerOf(r) !== "claude") return ""
+    this.tokens ||= new Map()
+    for (const [t, id] of this.tokens) if (id === r.id) return t
+    const t = randomBytes(24).toString("hex")
+    this.tokens.set(t, r.id)
+    return t
+  }
+
+  runOfToken(token) { return (token && this.tokens?.get(token)) || "" }
+
+  asksOf(id) { return [...(this.asks?.values() || [])].filter((a) => a.request === id && !a.done).map(({ id: aid, kind, payload, at }) => ({ id: aid, kind, payload, at })) }
+
+  // The MCP server posts a question or permission prompt for its run.
+  askOpen(token, { kind, payload }) {
+    const request = this.runOfToken(token)
+    if (!request || !this.jobs.has(request)) return { ok: false, message: "That run is not running." }
+    if (kind !== "question" && kind !== "permission") return { ok: false, message: "Unknown kind of prompt." }
+    const clean = kind === "question" ? cleanQuestions(payload?.questions) : permissionPrompt(payload)
+    if (clean.error) return { ok: false, message: clean.error }
+    this.asks ||= new Map()
+    const id = randomBytes(6).toString("hex")
+    this.asks.set(id, { id, request, kind, payload: clean, at: now(), done: false, answer: null, waiters: [] })
+    this.onChange()
+    return { ok: true, id }
+  }
+
+  // The MCP server waits for the answer; one wait is held up to ASK_HOLD_MS.
+  askWait(token, { id }) {
+    const a = this.asks?.get(String(id || ""))
+    if (!a || a.request !== this.runOfToken(token)) return Promise.resolve({ ok: false, message: "Unknown prompt." })
+    if (a.done) return Promise.resolve({ ok: true, done: true, answer: a.answer })
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { a.waiters = a.waiters.filter((w) => w !== wake); resolve({ ok: true, done: false }) }, ASK_HOLD_MS)
+      const wake = () => { clearTimeout(timer); resolve({ ok: true, done: true, answer: a.answer }) }
+      a.waiters.push(wake)
+    })
+  }
+
+  settleAsk(a, answer) {
+    a.done = true
+    a.answer = answer
+    for (const w of a.waiters.splice(0)) w()
+    setTimeout(() => this.asks.delete(a.id), 60000).unref?.()
+    this.onChange()
+  }
+
+  // The page answers. A question: { answers: [{ picked: [labels], other }] } in the order asked. A permission prompt:
+  // { allow: true } or { allow: false, reason }.
+  answer({ id, answers, allow, reason }) {
+    const a = this.asks?.get(String(id || ""))
+    if (!a || a.done) return { ok: false, message: "That question was already answered or its run ended." }
+    if (a.kind === "permission") {
+      const why = String(reason || "").trim().slice(0, 2000)
+      this.settleAsk(a, allow ? { behavior: "allow" } : { behavior: "deny", message: why ? `The user denied this in Agent Desk: ${why}` : "The user denied this in Agent Desk." })
+      return { ok: true, message: allow ? "Allowed once." : "Denied." }
+    }
+    const given = Array.isArray(answers) ? answers : []
+    const lines = a.payload.questions.map((q, i) => {
+      const g = given[i] || {}
+      const picked = (Array.isArray(g.picked) ? g.picked : []).map(String).filter((l) => q.options.some((o) => o.label === l))
+      const other = String(g.other || "").trim().slice(0, 4000)
+      const said = [...picked, ...(other ? [`(their own words) ${other}`] : [])]
+      return `Q: ${q.question}\nA: ${said.length ? said.join("; ") : "(no answer)"}`
+    })
+    if (!given.some((g) => (Array.isArray(g?.picked) && g.picked.length) || String(g?.other || "").trim())) return { ok: false, message: "Pick an answer first." }
+    this.settleAsk(a, `The user answered in Agent Desk:\n\n${lines.join("\n\n")}`)
+    return { ok: true, message: "Answered." }
+  }
+
+  // A run that ends leaves no prompt waiting.
+  endAsks(requestId) {
+    for (const a of this.asks?.values() || []) if (a.request === requestId && !a.done) this.settleAsk(a, a.kind === "permission" ? { behavior: "deny", message: "The run ended." } : "The run ended before the user answered.")
+    for (const [t, id] of this.tokens || []) if (id === requestId) this.tokens.delete(t)
+  }
+
   // A message as the page sees it: no process or session ids; a profile run shows its short `shown` text (its full
   // prompt can be tens of thousands of characters of rules) and only what kind of run it was.
   shown(r) {
@@ -565,6 +746,8 @@ export class Desk {
         row.modelLabel = (this.providerOf(r) === "openai" ? this.models[r.model]?.label : modelLabel(p.usage.modelId)) || undefined
         row.contextTokens = p.usage.contextTokens || undefined
         live[r.id] = true
+        const asking = this.asksOf(r.id)
+        if (asking.length) row.asking = asking
       }
       if (row.result && row.result.length > LIST_CUT) row.result = row.result.slice(0, LIST_CUT)
       if (s.needsDone[r.id]) row.needs = undefined
@@ -574,7 +757,7 @@ export class Desk {
     for (const [id, m] of Object.entries(this.models)) { labels[id] = m.label; providers[id] = m.provider }
     for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
-      generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, models: labels, providers,
+      generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
       chosenModel: this.chosenModel(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
       projects: (this.config.projects || []).map(({ id, name, path, maxRunning, missing }) => ({ id, name, path, maxRunning, missing })),

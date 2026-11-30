@@ -97,6 +97,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/stop": (b) => desk.stop(String(b.id || "")),
     "/api/review": (b) => desk.review(b),
     "/api/overflow": (b) => desk.overflow(b),
+    "/api/answer": (b) => desk.answer(b),
     "/api/title": (b) => desk.setTitle(String(b.thread || ""), b.title),
     "/api/model": (b) => desk.setModel(String(b.model || "")),
     "/api/needs-done": (b) => desk.needsDone(String(b.id || "")),
@@ -108,6 +109,18 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || "/", "http://desk.local")
+    // A running Claude run's desk MCP server (questions, permission prompts), with the token made for that run.
+    const askKey = String(req.headers["x-desk-ask"] || "")
+    if (askKey) {
+      if (!desk.runOfToken(askKey)) return send(res, 403, { ok: false, message: "Unknown run token." })
+      try {
+        if (req.method === "POST" && url.pathname === "/api/ask") { const r = desk.askOpen(askKey, await readBody(req, 200_000)); return send(res, r.ok ? 200 : 400, r) }
+        if (req.method === "POST" && url.pathname === "/api/ask/wait") { const r = await desk.askWait(askKey, await readBody(req)); return send(res, r.ok ? 200 : 400, r) }
+        return send(res, 404, { ok: false, message: "Not found." })
+      } catch (e) {
+        return send(res, 400, { ok: false, message: e instanceof Error ? e.message : String(e) })
+      }
+    }
     const runnerKey = String(req.headers["x-desk-runner"] || "")
     if (runnerKey) {
       if (!same(runnerKey, runner)) return send(res, 403, { ok: false, message: "Wrong runner token." })
@@ -140,6 +153,12 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
         const got = await workbench.file(url.pathname.endsWith("shot") ? `/shot?f=${encodeURIComponent(name)}` : "/report")
         return got ? send(res, 200, got.body, { "Content-Type": got.type }) : send(res, 404, "Not found.")
       }
+      // A picture sent with a message.
+      const pic = /^\/api\/upload\/([a-f0-9]{6,32})\/(\d{1,2})$/.exec(url.pathname)
+      if (req.method === "GET" && pic) {
+        const got = desk.upload(pic[1], Number(pic[2]))
+        return got ? send(res, 200, got.body, { "Content-Type": got.type, "Cache-Control": "private, max-age=86400" }) : send(res, 404, "Not found.")
+      }
       const detail = /^\/api\/request\/([a-f0-9]{6,32})$/.exec(url.pathname)
       if (req.method === "GET" && detail) {
         const from = url.searchParams.get("from")
@@ -148,7 +167,8 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
       }
       if (req.method === "POST" && actions[url.pathname]) {
         if (req.headers["x-desk"] !== "1") return send(res, 403, { ok: false, message: "Missing X-Desk header." })
-        const result = await actions[url.pathname](await readBody(req))
+        // A message may carry pictures (up to 6 of 5 MB, base64).
+        const result = await actions[url.pathname](await readBody(req, url.pathname === "/api/send" ? 45_000_000 : 200_000))
         return send(res, result.ok ? 200 : 400, result)
       }
       if (url.pathname.startsWith("/api/")) return send(res, 404, { ok: false, message: "Not found." })
@@ -157,6 +177,13 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     } catch (e) {
       return send(res, 400, { ok: false, message: e instanceof Error ? e.message : String(e) })
     }
+  })
+
+  // Runs reach the desk's questions and permission prompts on the address it actually listens on.
+  server.on("listening", () => {
+    const a = server.address()
+    const host = !a || ["0.0.0.0", "::"].includes(a.address) ? "127.0.0.1" : a.address.includes(":") ? `[${a.address}]` : a.address
+    desk.askUrl = `http://${host}:${a.port}`
   })
 
   return { server, desk, store, config, workbench, runner }

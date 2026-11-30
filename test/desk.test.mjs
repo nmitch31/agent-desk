@@ -351,6 +351,60 @@ describe("desk end to end with a fake claude", () => {
     assert.match(said, /Claude stopped at its usage limit[\s\S]*The message:\noverlimit big job/)
   })
 
+  it("asks the person questions and permission prompts mid-run through the desk's MCP server", async () => {
+    const waitAsk = async (id) => (await until((s) => s.requests.find((r) => r.id === id)?.asking?.length)).requests.find((r) => r.id === id).asking[0]
+    const a = await (await post("/api/send", { text: "askme now", model: "sonnet" })).json()
+    const q = await waitAsk(a.id)
+    assert.equal(q.kind, "question")
+    assert.deepEqual(q.payload.questions[0], { question: "Red or blue?", header: "Color", multiSelect: false, options: [{ label: "Red" }, { label: "Blue", description: "The calm one" }] })
+    assert.equal((await (await post("/api/answer", { id: q.id, answers: [{ picked: [], other: "" }] })).json()).ok, false) // nothing picked
+    assert.equal((await (await post("/api/answer", { id: q.id, answers: [{ picked: ["Blue"], other: "" }] })).json()).ok, true)
+    let s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
+    assert.equal(s.requests.find((r) => r.id === a.id).asking, undefined)
+    const said = (await (await fetch(`${base}/api/request/${a.id}`)).json()).result
+    assert.match(said, /ask_user said: The user answered in Agent Desk:\n\nQ: Red or blue\?\nA: Blue/)
+    assert.equal((await (await post("/api/answer", { id: q.id, answers: [{ picked: ["Red"] }] })).json()).ok, false) // already answered
+
+    const b = await (await post("/api/send", { text: "permitme please", model: "sonnet" })).json()
+    const p = await waitAsk(b.id)
+    assert.deepEqual([p.kind, p.payload.tool, p.payload.what, p.payload.rule], ["permission", "Bash", "rm -rf build", "Bash(rm -rf build)"])
+    await post("/api/answer", { id: p.id, allow: false, reason: "keep the build" })
+    await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
+    assert.match((await (await fetch(`${base}/api/request/${b.id}`)).json()).result, /approve said: \{"behavior":"deny","message":"The user denied this in Agent Desk: keep the build"\}/)
+
+    // Only a running run's own token reaches /api/ask.
+    assert.equal((await post("/api/ask", { kind: "question", payload: {} }, { "X-Desk-Ask": "not-a-token" })).status, 403)
+    assert.equal((await post("/api/ask", { kind: "question", payload: {} })).status, 404)
+  })
+
+  it("sends pictures with a message, and serves them back to the page", async () => {
+    const png = Buffer.from("89504e470d0a1a0a0000", "hex")
+    const a = await (await post("/api/send", { text: "what is this", model: "sonnet", images: [{ name: "shot.png", type: "image/png", data: png.toString("base64") }] })).json()
+    assert.equal(a.ok, true)
+    const s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
+    assert.deepEqual(s.requests.find((r) => r.id === a.id).images, [{ name: "shot.png", type: "image/png", file: `${a.id}-0.png` }])
+    assert.match((await (await fetch(`${base}/api/request/${a.id}`)).json()).result, /what is this \[image image\/png 10 bytes\]/)
+    const got = await fetch(`${base}/api/upload/${a.id}/0`)
+    assert.equal(got.headers.get("content-type"), "image/png")
+    assert.deepEqual(Buffer.from(await got.arrayBuffer()), png)
+    assert.equal((await fetch(`${base}/api/upload/${a.id}/1`)).status, 404)
+    const bad = await (await post("/api/send", { text: "x", model: "sonnet", images: [{ name: "a.svg", type: "image/svg+xml", data: "PHN2Zy8+" }] })).json()
+    assert.deepEqual([bad.ok, bad.message], [false, "Only PNG, JPEG, GIF and WebP images can be attached."])
+    // A picture alone is a message too.
+    const c = await (await post("/api/send", { model: "sonnet", images: [{ name: "a.png", type: "image/png", data: png.toString("base64") }] })).json()
+    await until((s) => s.requests.find((r) => r.id === c.id)?.status === "done")
+    assert.match((await (await fetch(`${base}/api/request/${c.id}`)).json()).result, /Look at the attached image\. \[image/)
+  })
+
+  it("passes slash commands to Claude: /compact shows its own output, and the command list is kept", async () => {
+    const a = await (await post("/api/send", { text: "/compact", model: "sonnet" })).json()
+    const s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
+    assert.equal(s.requests.find((r) => r.id === a.id).result, "Compacted")
+    assert.deepEqual(s.commands[""], ["compact", "context", "dataviz"])
+    const d = await (await fetch(`${base}/api/request/${a.id}`)).json()
+    assert.deepEqual(d.steps, [{ say: "(The conversation was compacted: earlier turns are now a summary.)" }]) // the summary itself is not shown as a message
+  })
+
   it("adds permission rules only after the on-screen confirmation, with a backup", async () => {
     const file = join(dir, ".claude", "settings.json")
     const userFile = join(dir, "claude-home", "settings.json")

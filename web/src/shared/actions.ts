@@ -21,7 +21,11 @@ async function act(url: string, payload: Record<string, unknown>): Promise<Resul
   }
 }
 
-export const sendMessage = (text: string, model: string, thread: string | null, project = "") => act("/api/send", { text, model, thread, project: thread ? undefined : project })
+export interface Attachment { name: string; type: string; data: string } // data: base64, no "data:" prefix
+export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = []) =>
+  act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(images.length ? { images } : {}) })
+export const answerQuestion = (id: string, answers: { picked: string[]; other: string }[]) => act("/api/answer", { id, answers })
+export const answerPermission = (id: string, allow: boolean, reason = "") => act("/api/answer", { id, allow, reason })
 export const saveModel = (model: string) => act("/api/model", { model })
 export const saveTitle = (thread: string, title: string) => act("/api/title", { thread, title })
 export const markNeedsDone = (id: string) => act("/api/needs-done", { id })
