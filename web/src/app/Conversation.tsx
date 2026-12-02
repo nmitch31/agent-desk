@@ -30,10 +30,16 @@ export function Conversation({ t, state, now, composer, onBack }: {
   const shown = t.items.slice(start)
   const details = useDetails(t, Math.max(40, t.items.length - start))
 
-  // Follow the newest message unless the reader has scrolled up to an older one.
+  // Follow the newest message unless the reader has scrolled up. Only when something was added (the page also
+  // redraws every second for its clocks, and following on those redraws pulled a reader who had scrolled up a
+  // little straight back down).
+  const height = useRef(0)
+  const top = useRef(0)
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
+    if (!el || el.scrollHeight === height.current) return
+    height.current = el.scrollHeight
+    if (stick.current) el.scrollTop = el.scrollHeight
   })
 
   // Shift+Left/Right (sent by App) step to the previous or next message.
@@ -79,8 +85,13 @@ export function Conversation({ t, state, now, composer, onBack }: {
         <div
           ref={scrollRef}
           onScroll={(e) => {
+            // Any move up stops following; only reaching the very bottom starts it again. (A reply that gets
+            // shorter can pull scrollTop up too, but then the reader is still at the bottom and keeps following.)
             const el = e.currentTarget
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+            const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+            if (fromBottom <= 4) stick.current = true
+            else if (el.scrollTop < top.current) stick.current = false
+            top.current = el.scrollTop
           }}
           className="wm-scroll min-h-0 flex-1 overflow-y-auto"
         >
