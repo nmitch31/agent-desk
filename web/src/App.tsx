@@ -5,7 +5,7 @@ import { Sparkles, Volume2, VolumeX } from "lucide-react"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { filterThreads, isActive, useDesk, type Filter, type State, type Thread } from "@/shared/desk"
-import { flash as showFlash, saveModel, saveTitle, sendMessage } from "@/shared/actions"
+import { flash as showFlash, openFile, saveModel, saveTitle, sendMessage } from "@/shared/actions"
 import type { Pic } from "./app/attach"
 import { endOf, startOf } from "./app/lib"
 import { Composer } from "./app/Composer"
@@ -102,6 +102,19 @@ export default function App() {
     }
     window.addEventListener("hashchange", onHash)
     return () => window.removeEventListener("hashchange", onHash)
+  }, [])
+
+  // A file link in a reply ("C:/.../sheet.xlsx", "src/app.ts:12"): the desk opens it on this computer, from the
+  // conversation's project folder for relative paths (see shared/desk.ts and server/open.mjs).
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.("a[data-path]")
+      if (!a) return
+      e.preventDefault()
+      void openFile(a.getAttribute("data-path") || "", a.closest("[data-workdir]")?.getAttribute("data-workdir") || "")
+    }
+    document.addEventListener("click", onClick)
+    return () => document.removeEventListener("click", onClick)
   }, [])
 
   const t = threads.find((x) => x.id === current) || null

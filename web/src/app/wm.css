@@ -15,9 +15,10 @@
 .wm-md li { margin: 0.25em 0; padding-left: 0.15em; }
 .wm-md li::marker { color: var(--muted-foreground); }
 .wm-md li > ul, .wm-md li > ol { margin: 0.2em 0; }
-.wm-md a { color: oklch(0.55 0.17 250); text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); text-underline-offset: 2px; }
-.dark .wm-md a { color: oklch(0.75 0.13 240); }
-.wm-md a:hover { text-decoration-color: currentColor; }
+/* Links in replies and in the "What you need to do" list (.wm-links): always blue and underlined. */
+.wm-md a, .wm-links a { color: oklch(0.55 0.17 250); text-decoration: underline; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); text-underline-offset: 2px; cursor: pointer; }
+.dark .wm-md a, .dark .wm-links a { color: oklch(0.75 0.13 240); }
+.wm-md a:hover, .wm-links a:hover { text-decoration-color: currentColor; }
 .wm-md strong { font-weight: 600; }
 .wm-md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86em; background: var(--muted); border-radius: 5px; padding: 0.1em 0.35em; }
 .wm-md pre { background: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; margin: 0.8em 0; }

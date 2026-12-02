@@ -36,7 +36,8 @@ export const answerPermission = (id: string, allow: boolean, reason = "") => act
 export const saveStyle = (style: "careful" | "handoff") => act("/api/style", { style })
 export const saveModel = (model: string) => act("/api/model", { model })
 export const saveTitle = (thread: string, title: string) => act("/api/title", { thread, title })
-export const markNeedsDone = (id: string) => act("/api/needs-done", { id })
+export const openFile = (path: string, base: string) => act("/api/open", { path, base })
+export const markNeedsDone =(id: string) => act("/api/needs-done", { id })
 export const archive = (thread: string, archived: boolean) => act("/api/archive", { thread, archived })
 // Quiet: the Add permission panel shows the server's answer itself (it can take two minutes to arrive).
 export async function addPermissions(rules: string[], autoMode: string[], kind: string, scope: string): Promise<Result | null> {

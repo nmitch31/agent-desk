@@ -23,7 +23,7 @@ export function NeedsBox({ t }: { t: Thread }) {
       description="From the latest reply."
       action={<Button37 onClick={() => markNeedsDone(n.id)} title="Hide this list; it comes back only if a later reply asks again">Mark done</Button37>}
     >
-      <ol className="list-decimal space-y-1.5 pl-5 text-[14px] leading-snug">
+      <ol className="wm-links list-decimal space-y-1.5 pl-5 text-[14px] leading-snug">
         {n.items.map((item, i) => <li key={i} className="pl-1 [overflow-wrap:anywhere]" dangerouslySetInnerHTML={{ __html: inlineMarkdownHtml(item) }} />)}
       </ol>
     </Alert24>

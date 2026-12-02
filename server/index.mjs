@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url"
 
 import { loadConfig } from "./config.mjs"
 import { Desk } from "./desk.mjs"
+import { openLink } from "./open.mjs"
 import { addPermissions, confirmKind, scopes } from "./permissions.mjs"
 import { Store } from "./store.mjs"
 import { runnerToken, Workbench } from "./workbench.mjs"
@@ -107,6 +108,8 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/needs-done": (b) => desk.needsDone(String(b.id || "")),
     "/api/archive": (b) => desk.archive(String(b.thread || ""), b.archived !== false),
     "/api/workbench/choose": (b) => workbench.choose(b),
+    // A file link in a reply, opened (or shown in File Explorer) on this computer; see open.mjs.
+    "/api/open": (b) => openLink({ path: b.path, base: b.base || config.workdir }),
     // Waits for the click in the on-screen dialog (up to 2 minutes) before it answers.
     "/api/permissions": (b) => addPermissions(config, b, confirm ? { confirm, kindOfConfirm } : { kindOfConfirm }),
   }

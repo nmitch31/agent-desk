@@ -191,7 +191,8 @@ function ReplyActions({ t, r, codex }: { t: Thread; r: Request; codex: string | 
   )
 }
 
-// A running reply: the step it is on, how much of the time limit it has used, and the text being written.
+// A running reply: its steps and the text being written, then the progress card and any question/permission cards
+// last, so they sit at the bottom of the conversation where the reader already is.
 function Live({ r, d, now, timeoutSeconds }: { r: Request; d?: Detail; now: number; timeoutSeconds: number }) {
   const steps = d?.steps || []
   const last = steps.length ? steps[steps.length - 1] : r.lastStep
@@ -201,7 +202,8 @@ function Live({ r, d, now, timeoutSeconds }: { r: Request; d?: Detail; now: numb
   const draft = d?.draft || ""
   return (
     <div className="flex flex-col gap-3">
-      {r.asking?.length ? <AskCards asks={r.asking} /> : null}
+      {steps.length > 0 && <Transcript steps={steps} from={d?.stepFrom || 0} live />}
+      {draft && <div aria-live="off"><Markdown text={draft} draft /></div>}
       <div className="rounded-xl bg-muted/60 px-3 py-2.5">
         <LabeledProgressIndicator label={stepText(last)} progress={used / timeoutSeconds} warn={left <= 10} />
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -211,8 +213,7 @@ function Live({ r, d, now, timeoutSeconds }: { r: Request; d?: Detail; now: numb
           {d?.stepCount ? <span>{d.stepCount} steps</span> : null}
         </div>
       </div>
-      {steps.length > 0 && <Transcript steps={steps} from={d?.stepFrom || 0} live />}
-      {draft && <div aria-live="off"><Markdown text={draft} draft /></div>}
+      {r.asking?.length ? <AskCards asks={r.asking} /> : null}
     </div>
   )
 }

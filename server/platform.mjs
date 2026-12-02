@@ -9,7 +9,7 @@ export const WINDOWS = process.platform === "win32"
 const SCRIPT = new Set([".js", ".mjs", ".cjs"])
 
 // The file a command name points to on the PATH, trying each PATHEXT extension the way cmd.exe does.
-function onPath(name, env = process.env) {
+export function onPath(name, env = process.env) {
   const exts = (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
   const dirs = isAbsolute(name) || name.includes("/") || name.includes("\\") ? [""] : (env.PATH || env.Path || "").split(delimiter)
   for (const dir of dirs) {

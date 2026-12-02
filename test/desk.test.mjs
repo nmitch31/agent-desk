@@ -8,6 +8,7 @@ import { otherCodexHooks } from "../server/codex-hooks.mjs"
 import { END_TEXT, endText, loadConfig, loadProjects, startText } from "../server/config.mjs"
 import { resetTime, structuredText } from "../server/desk.mjs"
 import { createDesk } from "../server/index.mjs"
+import { openLink, plan, resolveLink } from "../server/open.mjs"
 import { addPermissions, confirmKind } from "../server/permissions.mjs"
 import { linksFrom, modelLabel, needsFromReply, Progress, ruleFor } from "../server/progress.mjs"
 
@@ -703,5 +704,32 @@ describe("config", () => {
   })
   it("refuses a reachable host without a token", () => {
     assert.throws(() => loadConfig({ DESK_HOST: "0.0.0.0" }), /DESK_TOKEN/)
+  })
+})
+
+describe("file links", () => {
+  it("finds the file, reads a line off the end, and never runs anything", () => {
+    const dir = mkdtempSync(join(tmpdir(), "desk-open-"))
+    mkdirSync(join(dir, "src"))
+    writeFileSync(join(dir, "src", "app.ts"), "x")
+    writeFileSync(join(dir, "Roster Data.xlsx"), "x")
+    writeFileSync(join(dir, "setup.exe"), "x")
+    assert.deepEqual(resolveLink("src/app.ts:12", dir), { file: join(dir, "src", "app.ts"), line: 12 })
+    assert.deepEqual(resolveLink("src/app.ts#L7", dir), { file: join(dir, "src", "app.ts"), line: 7 })
+    assert.equal(resolveLink(join(dir, "Roster%20Data.xlsx").replaceAll("\\", "/"), "").file, join(dir, "Roster Data.xlsx"))
+    assert.equal(resolveLink("missing.txt", dir), null)
+    const calls = []
+    const run = (program, args) => calls.push([program, args])
+    assert.equal(openLink({ path: "Roster%20Data.xlsx", base: dir }, run).ok, true)
+    assert.equal(openLink({ path: "setup.exe", base: dir }, run).message, "setup.exe: " + (process.platform === "win32" ? "shown in File Explorer, not opened." : process.platform === "darwin" ? "shown in Finder." : "its folder opened."))
+    assert.equal(openLink({ path: "nope.xlsx", base: dir }, run).ok, false)
+    assert.equal(calls.length, 2)
+    if (process.platform === "win32") {
+      assert.match(calls[0][0], /explorer\.exe$/i); assert.deepEqual(calls[0][1], [`"${join(dir, "Roster Data.xlsx")}"`])
+      assert.deepEqual(calls[1][1], [`/select,"${join(dir, "setup.exe")}"`])
+      assert.deepEqual(plan(join(dir, "src", "app.ts"), 12, { editorPath: "C:\Code.exe" }), ["C:\Code.exe", ["-g", `${join(dir, "src", "app.ts")}:12`], "opened in VS Code"])
+      assert.equal(plan(join(dir, "src", "app.ts"), 0, { editorPath: "" })[2], "shown in File Explorer (no VS Code found)")
+    }
+    rmSync(dir, { recursive: true, force: true })
   })
 })

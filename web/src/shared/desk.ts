@@ -217,6 +217,27 @@ function cached(key: string, make: () => string): string {
   return html
 }
 
+// Links in replies. Web links open in a new tab. A link to a file on this computer ("C:/.../sheet.xlsx",
+// "web/src/app/Message.tsx:204") keeps its path in data-path (the sanitiser would drop a "C:" href as an unknown
+// scheme) and a click asks the desk to open it (openFileLinks).
+const WEB_LINK = /^(?:https?:|mailto:|tel:|\/\/)/i
+// file:, a drive letter, or a relative path, optionally ending in a line (":12", ":12:3", "#L12")
+const LOCAL_LINK = /^(?:file:|[a-z]:[\\/]|[^:#?]+(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?$)/i
+DOMPurify.addHook("beforeSanitizeAttributes", (node) => {
+  if (node.nodeName !== "A") return
+  const el = node as Element
+  const href = (el.getAttribute("href") || "").trim()
+  if (!href || href.startsWith("#") || WEB_LINK.test(href) || !LOCAL_LINK.test(href)) return
+  el.setAttribute("data-path", href)
+  el.setAttribute("href", "#")
+  el.setAttribute("title", `Open ${href}`)
+})
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.nodeName !== "A") return
+  const el = node as Element
+  if (WEB_LINK.test(el.getAttribute("href") || "")) { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener noreferrer") }
+})
+
 export function markdownHtml(text: string): string {
   return cached(`b:${text || ""}`, () =>
     DOMPurify.sanitize(marked.parse(text || "", { async: false, gfm: true, breaks: false }) as string, { ADD_ATTR: ["target"] }))
