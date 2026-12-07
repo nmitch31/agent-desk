@@ -1,6 +1,6 @@
 // The open conversation: header with stats, the scrolling thread (newest at the bottom), the composer, and the
 // "For you" rail with the reply's to-dos (beside the thread on wide screens, above it on narrow ones).
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { ArrowLeft, ChevronDown, ChevronUp, Pencil } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,7 @@ import { NeedsBox } from "./NeedsBox"
 import { FoldButton, FoldedStrip, StripCount } from "./panels"
 import { CtxMeter } from "./parts"
 import { usePanel } from "./usePanel"
+import { useFollowBottom } from "./useFollowBottom"
 import Badge12 from "./ui/badge-12"
 import Popover8 from "./ui/popover-8"
 
@@ -23,24 +24,11 @@ const FIRST_SHOWN = 6
 export function Conversation({ t, state, now, composer, onBack }: {
   t: Thread; state: State; now: number; composer: ReactNode; onBack: () => void
 }) {
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
+  const { scrollRef, stick, onScroll } = useFollowBottom(true)
   const [from, setFrom] = useState(Math.max(0, t.items.length - FIRST_SHOWN))
   const start = Math.min(from, Math.max(0, t.items.length - FIRST_SHOWN))
   const shown = t.items.slice(start)
   const details = useDetails(t, Math.max(40, t.items.length - start))
-
-  // Follow the newest message unless the reader has scrolled up. Only when something was added (the page also
-  // redraws every second for its clocks, and following on those redraws pulled a reader who had scrolled up a
-  // little straight back down).
-  const height = useRef(0)
-  const top = useRef(0)
-  useLayoutEffect(() => {
-    const el = scrollRef.current
-    if (!el || el.scrollHeight === height.current) return
-    height.current = el.scrollHeight
-    if (stick.current) el.scrollTop = el.scrollHeight
-  })
 
   // Shift+Left/Right (sent by App) step to the previous or next message.
   useEffect(() => {
@@ -61,7 +49,7 @@ export function Conversation({ t, state, now, composer, onBack }: {
     }
     window.addEventListener("desk-step", onStep)
     return () => window.removeEventListener("desk-step", onStep)
-  }, [start])
+  }, [start, scrollRef, stick])
 
   const [railOpen, setRailOpen] = useState(true)
   const [forYouOpen, setForYouOpen] = usePanel("foryou")
@@ -84,15 +72,7 @@ export function Conversation({ t, state, now, composer, onBack }: {
 
         <div
           ref={scrollRef}
-          onScroll={(e) => {
-            // Any move up stops following; only reaching the very bottom starts it again. (A reply that gets
-            // shorter can pull scrollTop up too, but then the reader is still at the bottom and keeps following.)
-            const el = e.currentTarget
-            const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-            if (fromBottom <= 4) stick.current = true
-            else if (el.scrollTop < top.current) stick.current = false
-            top.current = el.scrollTop
-          }}
+          onScroll={onScroll}
           className="wm-scroll min-h-0 flex-1 overflow-y-auto"
         >
           <div className="mx-auto w-full max-w-[860px] px-3 pt-5 pb-2 sm:px-6">

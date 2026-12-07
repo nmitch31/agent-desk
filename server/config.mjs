@@ -55,6 +55,11 @@ export function loadConfig(env = process.env) {
     data: tilde(env.DESK_DATA || join(ROOT, "data")),
     claude: tilde(env.DESK_CLAUDE || "claude"),
     codex: tilde(env.DESK_CODEX || "codex"),
+    workbenchReadUrls: (env.DESK_WORKBENCH_READ_URLS || "").split(/\s+/).filter(Boolean).map((value) => {
+      const url = new URL(value)
+      if (url.protocol !== "https:" || url.username || url.password || url.hash) throw new Error("DESK_WORKBENCH_READ_URLS must contain HTTPS URLs without credentials or fragments.")
+      return url.href
+    }),
     codexHome: tilde(env.CODEX_HOME || join(homedir(), ".codex")),
     claudeHome: tilde(env.DESK_CLAUDE_HOME || join(homedir(), ".claude")),
     permissionConfirm: env.DESK_PERMISSION_CONFIRM === "none" ? "none" : "dialog",

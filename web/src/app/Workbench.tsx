@@ -2,7 +2,8 @@
 // steps, status, screenshots, self-checks and buttons) above the item's own desk conversation, where every Discuss,
 // Implement and Adjust turn shows live. The message box under it discusses the step (no changes), adjusts a change
 // that is waiting for your check, or, while a turn is working, adds to it.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useFollowBottom } from "./useFollowBottom"
 import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, ExternalLink, ImagePlus, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -164,16 +165,14 @@ function Notes({ wb }: { wb: WbState }) {
 
 // The item's desk conversation, newest at the bottom, with the card above it.
 function ItemThread({ thread, state, now, top }: { thread: Thread | undefined; state: State; now: number; top: ReactNode }) {
-  const scrollRef = useRef<HTMLDivElement>(null)
   // Opened while a turn works: follow it at the bottom. Otherwise start at the top, with the card in view.
-  const stick = useRef(!!thread?.items.some((r) => r.status === "running"))
+  const { scrollRef, stick, onScroll } = useFollowBottom(!!thread?.items.some((r) => r.status === "running"))
   const [count, setCount] = useState(12)
   const details = useDetails(thread, count)
   const items = thread ? thread.items.slice(-count) : []
   const startAt = thread ? thread.items.length - items.length : 0
-  useLayoutEffect(() => { const el = scrollRef.current; if (el && stick.current) el.scrollTop = el.scrollHeight })
   return (
-    <div ref={scrollRef} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120 }}
+    <div ref={scrollRef} onScroll={onScroll}
       className="wm-scroll min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[860px] px-3 pt-5 pb-2 sm:px-6">
         {top}

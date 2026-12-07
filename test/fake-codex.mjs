@@ -53,13 +53,49 @@ function askViaHook() {
   return new Promise((resolve) => child.on("close", () => resolve(`hook said: ${said.trim()} (trust skipped: ${args.includes("--dangerously-bypass-hook-trust")})`)))
 }
 
+async function workbenchReply() {
+  const env = {}
+  for (const match of setting("mcp_servers.desk.env").matchAll(/(\w+)=("(?:[^"\\]|\\.)*")/g)) env[match[1]] = tomlString(match[2])
+  const script = tomlString(setting("mcp_servers.desk.args").slice(1, -1))
+  const child = spawn(process.execPath, [script], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] })
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  const call = async (method, params) => {
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) + "\n")
+    const line = await lines.next()
+    if (line.done) throw new Error("Workbench MCP server disconnected")
+    return JSON.parse(line.value).result
+  }
+  try {
+    if (prompt.endsWith("fixture-budget")) {
+      const wrote = await call("tools/call", { name: "write_file", arguments: { path: "budget-partial.txt", text: "Partial work" } })
+      if (wrote.isError) throw new Error(wrote.content[0].text)
+      return null
+    }
+    if (prompt.endsWith("fixture-resume")) {
+      const prior = await call("tools/call", { name: "read_file", arguments: { path: "budget-partial.txt" } })
+      if (prior.content[0].text !== "Partial work") throw new Error("Partial work was lost")
+      return JSON.stringify({ summary: "Resumed partial work" })
+    }
+    const command = (program, args) => call("tools/call", { name: "command", arguments: { program, args } })
+    const blocked = await command("git", ["push"])
+    const denied = await command("python", ["-c", "print('fixture')"])
+    const https = await command("curl", ["https://example.invalid/fixture"])
+    if (![blocked, denied, https].every((result) => result.isError)) throw new Error("Expected denied commands")
+    const wrote = await call("tools/call", { name: "write_file", arguments: { path: "fixture.txt", text: "Finished by Codex" } })
+    if (wrote.isError) throw new Error(wrote.content[0].text)
+    return JSON.stringify({ summary: "Finished by Codex", optional: null })
+  } finally { child.stdin.end() }
+}
+
 out({ type: "thread.started", thread_id: session })
 out({ type: "turn.started" })
 out({ type: "item.completed", item: { id: "item_0", type: "error", message: "A notice that is not a failure." } })
 out({ type: "item.started", item: { id: "item_1", type: "command_execution", command: "/bin/zsh -lc 'ls'", status: "in_progress" } })
 out({ type: "item.completed", item: { id: "item_1", type: "command_execution", command: "/bin/zsh -lc 'ls'", exit_code: 0, status: "completed" } })
 if (prompt.includes("codexfail")) { out({ type: "turn.failed", error: { message: "The model refused." } }); process.exit(1) }
-const answer = prompt.includes("askme") ? await askViaMcp() : prompt.includes("permitme") ? await askViaHook() : ""
+const workbench = args.includes("--output-schema")
+const answer = workbench ? await workbenchReply() : prompt.includes("askme") ? await askViaMcp() : prompt.includes("permitme") ? await askViaHook() : ""
+if (workbench && answer === null) { out({ type: "turn.failed", error: { message: "shared rollout token budget exhausted" } }); process.exit(1) }
 out({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: answer || `Codex ${resume ? "resumed" : "new"} [${args.join(" ")}] saw: ${prompt}` } })
 out({ type: "turn.completed", usage: { input_tokens: 5000, cached_input_tokens: 4000, output_tokens: 50 } })
 

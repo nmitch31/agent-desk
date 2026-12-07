@@ -128,6 +128,7 @@ The ones that matter most:
 | `DESK_PERMISSION_MODE` | `acceptEdits` | How runs may act without asking: `acceptEdits`, `auto` or `bypassPermissions` |
 | `DESK_MODEL` | `sonnet` | Default model for new messages (`opus`, `sonnet`, `haiku`, or an OpenAI model id); the page's picker overrides it |
 | `DESK_CODEX_MODEL` | the Codex CLI's default model | The OpenAI model that gives second opinions and takes over after Claude's usage limit |
+| `DESK_WORKBENCH_READ_URLS` | empty | Space-separated exact HTTPS URLs that Codex Workbench turns may read without asking. Redirects are disabled. |
 | `DESK_OPENAI_MODELS` | the Codex CLI's own list | OpenAI models to offer, as `id=Label, id2=Label2`; `off` hides them. They appear only when `codex` is installed |
 | `DESK_PERMISSION_CONFIRM` | `dialog` | `none` lets Add permission write without the on-screen dialog (see Permissions) |
 | `DESK_MAX_PARALLEL` | `3` | Runs at once |
@@ -243,6 +244,10 @@ It sends `X-Desk-Runner: <token>`, where the token is in `data/runner-token` (ma
 | `POST /api/workbench/register` `{url, token, month, label, project}` | A workbench on `127.0.0.1` checks in (every few seconds); the page then lists its items and passes its button clicks through `/api/workbench/choose`. |
 
 A **profile** sets the run's permission mode (never `bypassPermissions`), `allowedTools`, `disallowedTools`, `addDirs`, `cwd`, `env`, `maxBudgetUsd`, `jsonSchema`, `systemPrompt`, `timeoutMinutes` and `ask`, and uses nothing from the desk's own settings or rules. A `readOnly` profile does not count toward its project's one-at-a-time limit.
+
+With Auto Codex enabled, Workbench Implement and Adjust runs with a result schema can continue with Codex after a Claude usage limit. The runner keeps polling the original run ID and receives the final structured result there. Known Claude limits also route new eligible runs directly to Codex. Codex uses a 16,000-generated-token stop threshold checked at response boundaries.
+
+Codex Workbench runs use the Workbench tools for repository access. Denied Git operations stay blocked. Named checks run in the command sandbox with network disabled. Other Python calls and HTTPS reads outside the exact URL list show an Allow once or Deny card. HTTPS reads use GET and reject redirects.
 The page shows `workbench.shown` instead of the full prompt, and a structured answer as readable text.
 
 ## Run it all the time

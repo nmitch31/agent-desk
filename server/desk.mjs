@@ -19,6 +19,39 @@ const TITLE_PROMPT = "Write a title of 3 to 7 words for the request below, as a 
 
 const HANDOVER_KEEP = 24000 // characters of earlier messages handed to a model that has not seen them
 
+function strictOutputSchema(schema) {
+  if (schema.type === "array") return { ...schema, items: strictOutputSchema(schema.items) }
+  if (schema.type !== "object") return schema
+  const fields = Object.entries(schema.properties || {})
+  const required = new Set(schema.required || [])
+  return { ...schema, additionalProperties: false, required: fields.map(([key]) => key),
+    properties: Object.fromEntries(fields.map(([key, field]) => {
+      const strict = strictOutputSchema(field)
+      return [key, required.has(key) ? strict : { anyOf: [strict, { type: "null" }] }]
+    })) }
+}
+
+function matchesOutputSchema(value, schema) {
+  if (schema.enum && !schema.enum.includes(value)) return false
+  switch (schema.type) {
+    case "object": {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return false
+      const properties = schema.properties || {}
+      return (schema.required || []).every((key) => Object.hasOwn(value, key)) &&
+        Object.entries(value).every(([key, field]) => {
+          if (!Object.hasOwn(properties, key)) return false
+          if (field === null && !(schema.required || []).includes(key)) { delete value[key]; return true }
+          return matchesOutputSchema(field, properties[key])
+        })
+    }
+    case "array": return Array.isArray(value) && value.every((item) => matchesOutputSchema(item, schema.items))
+    case "integer": return Number.isInteger(value)
+    case "null": return value === null
+    case "string": case "number": case "boolean": return typeof value === schema.type
+    default: return false
+  }
+}
+
 // A second opinion: Codex, in a read-only sandbox, reviews the conversation's latest reply and what it changed.
 const REVIEW_PROMPT = `Second opinion, please. Review the work in this conversation, above all the latest reply and anything it changed in this folder: look at git status, git diff (staged and unstaged) and the latest commits (git log -5 --stat, git show) as needed, and open the files involved.
 
@@ -245,13 +278,20 @@ export class Desk {
   }
 
   // Just before a queued page message starts: while Claude's limit is known to last, a message for Claude goes to Codex
-  // instead (tagged, so the page shows why). Not workbench turns (profile runs) or Codex's own runs. With no known reset
+  // instead (tagged, so the page shows why). Only eligible Workbench write profiles may switch. With no known reset
   // time, Claude is tried first, and a reply it cannot give is taken over (see settle).
   reroute(r) {
-    if (r.profile || this.providerOf(r) !== "claude" || !this.autoCodex() || this.store.state.meta[r.thread]?.workbench) return
+    if (this.providerOf(r) !== "claude" || !this.autoCodex()) return
+    const workbench = this.store.state.meta[r.thread]?.workbench
+    if ((workbench || r.profile) && !this.workbenchCodex(r)) return
     const until = this.limitUntil()
     if (!until) return
     this.store.update(r.id, { switched: { from: r.model, until }, model: this.config.codexModel, provider: "openai" })
+  }
+
+  workbenchCodex(r) {
+    return !!(this.askUrl && this.store.state.meta[r.thread]?.workbench && r.profile?.jsonSchema &&
+      !r.profile.readOnly && ["implement", "adjust"].includes(r.profile.kind))
   }
 
   // ---- Start fresh with a handover ----
@@ -349,26 +389,33 @@ export class Desk {
     if (!model) return { ok: false, message: "Codex is not set up on this computer." }
     if (!r.limited) return { ok: false, message: "That reply was not stopped by the Claude usage limit." }
     if (r.overflowed) return { ok: false, message: "Codex already took that one over." }
-    if (this.store.state.meta[r.thread]?.workbench) return { ok: false, message: "Workbench items wait for Claude: use the item's Resume once the limit resets." }
+    const workbench = this.workbenchCodex(r)
+    if (this.store.state.meta[r.thread]?.workbench && (!workbench || !auto)) return { ok: false, message: "This Workbench run cannot be taken over here. Use its item card." }
     const items = this.store.thread(r.thread)
     if (items.some((x) => x.status === "running")) return { ok: false, message: "This conversation already has a message working." }
     const asked = [r.text, ...(r.steers || []).map((s) => s.text)].join("\n\n(Added while it worked:)\n")
     const text = `Claude stopped at its usage limit partway through the message below. Take it over: first check what is already done (git status, git diff, the files involved) and do not redo it, then finish the task.\n\nThe message:\n${asked}`
     const nid = randomBytes(6).toString("hex")
+    // Persist the new run and the runner's pointer to it in the same store write.
+    r.overflowed = nid
     this.store.insertAfter(r.id, { id: nid, thread: r.thread, text, shown: `${auto ? "Codex took over automatically" : "Continue with Codex"} (Claude hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
-      ...(auto ? { auto: true } : {}), model, provider: "openai", at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.project ? { project: r.project } : {}) })
-    this.store.update(r.id, { overflowed: nid })
+      ...(auto ? { auto: true } : {}), ...(workbench ? { profile: r.profile, images: [...(r.images || []), ...(r.steers || []).flatMap((s) => s.images || [])] } : {}),
+      model, provider: "openai", at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.project ? { project: r.project } : {}) })
     this.pump()
     return { ok: true, id: nid, thread: r.thread, message: "Codex is taking it over." }
   }
 
   // A run's outcome for the program that started it: its status, error, and the last turn's own result fields.
   runInfo(id) {
-    const r = this.store.find(id)
+    const original = this.store.find(id)
+    const r = original?.profile && original.overflowed ? this.store.find(original.overflowed) || original : original
     if (!r) return { ok: false, message: "Unknown run." }
     const done = !isActive(r)
-    const raw = done ? readProgress(this.store.runFile(id)).result?.raw || null : null
-    return { ok: true, id, thread: r.thread, status: r.status, error: r.error || "", contextTokens: r.contextTokens || null, raw }
+    const raw = done ? readProgress(this.store.runFile(r.id)).result?.raw || null : null
+    const result = done && r.profile && this.providerOf(r) === "openai"
+      ? { is_error: r.status !== "done", result: r.result, structured_output: r.structuredOutput, session_id: r.session }
+      : raw
+    return { ok: true, id, thread: r.thread, status: r.status, error: r.error || "", contextTokens: r.contextTokens || null, raw: result }
   }
 
   // Write a message into a running Claude run's input. False when that run cannot take one (Codex, stopping, or its
@@ -458,7 +505,8 @@ export class Desk {
   }
 
   stop(id) {
-    const r = this.store.find(id)
+    let r = this.store.find(id)
+    if (r?.profile && r.overflowed) { r = this.store.find(r.overflowed) || r; id = r.id }
     if (!r || !isActive(r)) return { ok: false, message: "That message is not queued or running." }
     if (r.status === "queued") {
       this.store.update(id, { status: "cancelled", finishedAt: now() })
@@ -578,13 +626,22 @@ export class Desk {
   prompt(r) {
     const all = this.store.thread(r.thread)
     const earlier = all.slice(0, all.findIndex((x) => x.id === r.id))
-    const mine = this.sameProvider(r)
+    const workbench = this.workbenchCodex(r)
+    const mine = this.providerOf(r) === "openai" && workbench ? [] : this.sameProvider(r)
     const from = mine.length ? earlier.findIndex((x) => x.id === mine[mine.length - 1].id) + 1 : 0
-    const unseen = earlier.slice(from).filter((x) => x.result && (x.status === "done" || x.status === "stopped"))
+    const unseen = earlier.slice(from).filter((x) => x.result &&
+      (x.status === "done" || x.status === "stopped" || (workbench && x.profile && x.status === "failed")))
     let text = r.text
+    // A Workbench item's first Implement/Adjust turn carries the whole rulebook and the month's brief; later turns
+    // (and Resume) only say "everything from the start still applies". Codex starts a fresh session each time, so it
+    // gets that turn in full, never cut by the length limit below. (Not when it is the very message being taken over:
+    // that one is quoted in full already.)
+    const rules = workbench ? earlier.find((x) => x.profile && !x.profile.readOnly && ["implement", "adjust"].includes(x.profile.kind)) : null
+    const ruleText = rules && rules.overflowed !== r.id ? rules.text : ""
     if (unseen.length) {
       const pics = (x) => (x.images?.length ? `\n[${x.images.length} image${x.images.length === 1 ? "" : "s"} attached]` : "")
-      const asked = (x) => [x.text + pics(x), ...(x.steers || []).map((s) => s.text + pics(s))].join("\n\n(Added while it worked:)\n")
+      const asked = (x) => (ruleText && x === rules ? "(The rules and brief given in full above.)"
+        : [x.text + pics(x), ...(x.steers || []).map((s) => s.text + pics(s))].join("\n\n(Added while it worked:)\n"))
       // A conversation started from a handover begins with it (written in the earlier conversation, no session of its own).
       const told = (x) => (x.kind === "handover" && x.from
         ? `Handover written at the end of an earlier conversation on this work (by ${x.modelLabel || x.model}):\n${x.result}`
@@ -597,7 +654,11 @@ export class Desk {
       text = `${lead}\n\n${story}\n\n---\n\nThe user's new message:\n${r.text}`
     }
     // Codex has no flag for extra instructions, so a new Codex session reads the desk's rules ahead of the message.
-    if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}\n\n---\n\n${text}`
+    if (this.providerOf(r) === "openai" && workbench) {
+      text = [r.profile.systemPrompt, "Use only the Workbench MCP tools for commands and file changes (edit_file for changes to existing files). Work from the existing item state, preserve partial work, and use the supplied result schema. Report any blocked work accurately.",
+        ruleText && `The rules and brief this item's conversation started with (sent to Claude in full; every later turn, including the one below, works under them):\n\n${ruleText}`,
+        text].filter(Boolean).join("\n\n---\n\n")
+    } else if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}\n\n---\n\n${text}`
     return text
   }
 
@@ -605,11 +666,35 @@ export class Desk {
   // working folder and has no network; auto also sends anything beyond that to Codex's automatic approval review;
   // bypassPermissions removes the sandbox.
   codexArgs(r) {
-    const mine = this.sameProvider(r)
+    const mine = this.workbenchCodex(r) ? [] : this.sameProvider(r)
     const session = mine.length ? mine[mine.length - 1].session : ""
     const mode = this.config.permissionMode
     const images = (r.images || []).map((img) => this.uploadPath(img.file)).filter((p) => p && existsSync(p))
     const args = ["exec", ...(session ? ["resume"] : []), ...images.flatMap((p) => ["-i", p]), "--json", "--skip-git-repo-check", "--model", r.model]
+    if (this.workbenchCodex(r)) {
+      const schema = join(this.store.runs, `${r.id}.schema.json`)
+      writeFileSync(schema, JSON.stringify(strictOutputSchema(r.profile.jsonSchema)))
+      const token = this.askToken(r)
+      const policy = JSON.stringify({
+        cwd: this.cwd(r), addDirs: r.profile.addDirs, allowedTools: r.profile.allowedTools,
+        disallowedTools: r.profile.disallowedTools, approvedUrls: this.config.workbenchReadUrls || [],
+        codexBinary: this.config.codex,
+      })
+      args.push("--strict-config", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--output-schema", schema,
+        "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"', "-c", "features.shell_tool=false",
+        "-c", "features.hooks=false", "-c", "features.plugins=false", "-c", "features.multi_agent=false",
+        "-c", "features.skill_mcp_dependency_install=false",
+        // --ignore-user-config also drops the user's CLAUDE.md fallback; the repo's CLAUDE.md is what Claude reads there.
+        "-c", 'project_doc_fallback_filenames=["CLAUDE.md"]',
+        "-c", 'web_search="disabled"', "-c", "features.rollout_budget.enabled=true",
+        "-c", "features.rollout_budget.limit_tokens=16000", "-c", "features.rollout_budget.prefill_token_weight=0.0",
+        "-c", "features.rollout_budget.sampling_token_weight=1.0", "-c", "features.rollout_budget.reminder_at_remaining_tokens=[4000]",
+        "-c", "mcp_servers={}", "-c", `mcp_servers.desk.command=${toml(process.execPath)}`, "-c", `mcp_servers.desk.args=[${toml(MCP_SCRIPT)}]`,
+        "-c", `mcp_servers.desk.env={DESK_ASK_URL=${toml(this.askUrl)},DESK_ASK_TOKEN=${toml(token)},DESK_TOOLS="workbench",DESK_WORKBENCH_POLICY=${toml(policy)}}`,
+        "-c", `mcp_servers.desk.tool_timeout_sec=${this.limitSeconds(r)}`, "-c", 'mcp_servers.desk.default_tools_approval_mode="approve"',
+        "-c", "mcp_servers.desk.required=true")
+      return [...args, ...(session ? [session] : []), "-"]
+    }
     // A second opinion reads only: a read-only sandbox, and no approval to ask for anything more.
     if (r.readOnly) args.push("-c", "sandbox_mode='read-only'", "-c", "approval_policy='never'")
     else if (mode === "bypassPermissions") args.push("--dangerously-bypass-approvals-and-sandbox")
@@ -713,7 +798,7 @@ export class Desk {
       child = spawn(program, [...lead, ...this.args(r)], {
         cwd: this.cwd(r), detached: true, windowsHide: true, stdio: ["pipe", out, err],
         // An MCP tool call (a question, a permission prompt) may wait for the person as long as the run may last.
-        env: childEnv({ ...(r.profile?.env || {}), DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread, MCP_TOOL_TIMEOUT: String(this.limitSeconds(r) * 1000) }),
+        env: childEnv({ ...(this.providerOf(r) === "claude" ? r.profile?.env : {}), DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread, MCP_TOOL_TIMEOUT: String(this.limitSeconds(r) * 1000) }),
       })
     } catch (e) {
       closeSync(out); closeSync(err)
@@ -769,15 +854,26 @@ export class Desk {
     else if (job.timedOut) { status = "failed"; error = `Stopped at the ${Math.round(job.limit / 60)}-minute time limit.` }
     else if (!res) { status = "failed"; error = error || `The run ended (exit ${code}) without a reply.` }
     else if (res.isError) status = "failed"
-    this.settle(r, { status, error, exitCode: code, progress: p })
+    let structuredOutput
+    if (status === "done" && this.providerOf(r) === "openai" && this.workbenchCodex(r)) {
+      try {
+        structuredOutput = JSON.parse(res.text)
+        if (code !== 0 || !matchesOutputSchema(structuredOutput, r.profile.jsonSchema)) throw new Error("Invalid result")
+      } catch {
+        structuredOutput = undefined
+        status = "failed"
+        error = "Codex did not return a valid Workbench result. The item can be resumed."
+      }
+    }
+    this.settle(r, { status, error, exitCode: code, progress: p, structuredOutput })
     this.pump()
   }
 
-  settle(r, { status, error = "", exitCode = null, progress = null }) {
+  settle(r, { status, error = "", exitCode = null, progress = null, structuredOutput }) {
     const p = progress || readProgress(this.store.runFile(r.id))
     const res = p.result
     // A run with a structured answer (--json-schema) replies with that JSON; the page shows it as readable text.
-    const answer = r.profile?.jsonSchema ? structuredText(res?.raw?.structured_output) : ""
+    const answer = r.profile?.jsonSchema ? structuredText(structuredOutput || res?.raw?.structured_output) : ""
     // A built-in command such as /compact replies with its own output and no text of the model's.
     const text = answer || res?.text || p.localOut || error || (status === "stopped" ? "Stopped before it finished." : "")
     const openai = this.providerOf(r) === "openai"
@@ -786,7 +882,7 @@ export class Desk {
     // and the context comes from the session file the Codex CLI keeps.
     const held = openai && session ? codexContext(this.config.codexHome, session) : null
     const patch = {
-      status, finishedAt: now(), exitCode, result: text, pid: undefined,
+      status, finishedAt: now(), exitCode, result: text, pid: undefined, error: error || (status === "failed" ? text : undefined), structuredOutput,
       session, turns: res?.turns ?? undefined,
       durationMs: res?.durationMs ?? (openai && r.startedAt ? Date.now() - Date.parse(r.startedAt) : undefined),
       runCostUsd: res?.costUsd ?? undefined, tokens: p.usage.tokens || undefined, outputTokens: p.usage.outputTokens || undefined,
@@ -808,7 +904,8 @@ export class Desk {
       this.store.state.claudeLimit = { at: now(), until: until ? until.toISOString() : null }
       this.store.save()
       // (a stopped handover is not taken over: its button comes back, and Codex can write it)
-      if (!r.profile && r.kind !== "handover" && this.autoCodex() && !this.store.state.meta[r.thread]?.workbench) this.overflow({ id: r.id, auto: true })
+      if (r.kind !== "handover" && this.autoCodex() &&
+          (this.workbenchCodex(r) || (!r.profile && !this.store.state.meta[r.thread]?.workbench))) this.overflow({ id: r.id, auto: true })
     } else if (!openai && status === "done" && this.store.state.claudeLimit) {
       delete this.store.state.claudeLimit
       this.store.save()
@@ -852,9 +949,10 @@ export class Desk {
   // Each normal Claude run gets its own token; the MCP server shows it on /api/ask and /api/ask/wait. Only runs the page
   // started get the server (a profile run keeps exactly its own program's rules), and only once the desk is listening.
   askToken(r) {
-    if (!this.askUrl || (r.profile && !r.profile.ask) || (!r.profile && r.style === "handoff") || r.kind === "handover") return ""
+    const workbench = this.providerOf(r) === "openai" && this.workbenchCodex(r)
+    if (!this.askUrl || (r.profile && !r.profile.ask && !workbench) || (!r.profile && r.style === "handoff") || r.kind === "handover") return ""
     // Codex: page messages in Careful mode only (not a read-only second opinion, not a profile run).
-    if (this.providerOf(r) === "openai" && (r.profile || r.readOnly)) return ""
+    if (this.providerOf(r) === "openai" && !workbench && (r.profile || r.readOnly)) return ""
     this.tokens ||= new Map()
     for (const [t, id] of this.tokens) if (id === r.id) return t
     const t = randomBytes(24).toString("hex")
@@ -934,7 +1032,7 @@ export class Desk {
   // A message as the page sees it: no process or session ids; a profile run shows its short `shown` text (its full
   // prompt can be tens of thousands of characters of rules) and only what kind of run it was.
   shown(r) {
-    const row = { ...r, pid: undefined, session: undefined, shown: undefined, profile: undefined, cwd: undefined }
+    const row = { ...r, pid: undefined, session: undefined, shown: undefined, profile: undefined, cwd: undefined, structuredOutput: undefined }
     if (r.shown) row.text = r.shown
     if (r.profile) row.run = { kind: r.profile.kind, readOnly: r.profile.readOnly }
     return row

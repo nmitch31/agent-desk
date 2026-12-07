@@ -8,6 +8,7 @@
 // No dependencies: MCP over stdio is newline-delimited JSON-RPC.
 
 import { askDesk } from "./ask-client.mjs"
+import { runWorkbenchTool, workbenchTools } from "./workbench-tools.mjs"
 
 const URL_BASE = process.env.DESK_ASK_URL || ""
 const TOKEN = process.env.DESK_ASK_TOKEN || ""
@@ -50,7 +51,8 @@ const TOOLS = [
   },
 ]
 
-const LISTED = process.env.DESK_TOOLS === "ask" ? TOOLS.filter((t) => t.name === "ask_user") : TOOLS
+const LISTED = process.env.DESK_TOOLS === "workbench" ? workbenchTools
+  : process.env.DESK_TOOLS === "ask" ? TOOLS.filter((t) => t.name === "ask_user") : TOOLS
 
 const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`)
 const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) })
@@ -59,6 +61,10 @@ const ask = (kind, payload) => askDesk(URL_BASE, TOKEN, kind, payload)
 
 async function tool(name, args) {
   if (!URL_BASE || !TOKEN) return text("Agent Desk is not reachable from this run.", true)
+  if (process.env.DESK_TOOLS === "workbench") {
+    if (!LISTED.some((t) => t.name === name)) return text(`Unknown tool ${name}.`, true)
+    return text(await runWorkbenchTool(name, args))
+  }
   if (name === "ask_user") {
     const answer = await ask("question", { questions: args?.questions || [] })
     return text(answer)
