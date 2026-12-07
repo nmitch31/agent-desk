@@ -108,12 +108,32 @@ export function readPart(text, offset = 1) {
   return `[Lines ${first}-${last} of ${lines.length}.${last < lines.length ? ` Read on with offset ${last + 1}.` : ""}]\n${part}`
 }
 
+// cls.mjs (the tracker's layout-shift check) runs on its own only for Bombshell's own public pages (approved by the
+// user 2026-12-07): one page path or bombshellwax.com address, plus --preview, --desktop and --runs N. The address is
+// worked out exactly as cls.mjs does it (first argument not starting with "--"; a path goes on bombshellwax.com).
+// Anything else is refused (it would not work in the sandbox anyway: no network there).
+const CLS_HOSTS = new Set(["bombshellwax.com", "www.bombshellwax.com"])
+export function clsOnBombshell(rest) {
+  if (rest.some((a) => a.startsWith("--") && !["--preview", "--desktop", "--runs"].includes(a))) return false
+  const runs = rest.indexOf("--runs")
+  if (runs >= 0 && !/^[1-5]$/.test(rest[runs + 1] || "")) return false
+  const plain = rest.map((a, i) => (a.startsWith("--") ? -1 : i)).filter((i) => i >= 0)
+  // exactly one page, and (with --runs) its number; the page must come first, as cls.mjs takes the first plain argument
+  if (plain.length !== (runs >= 0 ? 2 : 1) || (runs >= 0 && plain[0] === runs + 1)) return false
+  const target = rest[plain[0]].replace(/\\/g, "/").replace(/^[A-Za-z]:\/.*?\/Git(?=\/)/, "")
+  try {
+    const url = new URL(target.startsWith("http") ? target : "https://bombshellwax.com" + (target.startsWith("/") ? "" : "/") + target)
+    return url.protocol === "https:" && CLS_HOSTS.has(url.hostname) && !url.username && !url.password && !url.port
+  } catch { return false }
+}
+
 export function workbenchCommand(profile, { program, args } = {}) {
   if (!LISTING.inputSchema.properties.program.enum.includes(program) || !Array.isArray(args) ||
       !args.length || args.length > 48 || args.some((a) => typeof a !== "string" || a.length > 4000 || /[\x00\r\n]/.test(a))) {
     throw new Error("Use a supported program and separate, single-line arguments.")
   }
-  const prefixes = (rules) => rules.filter((rule) => /^Bash\([^():]+:\*\)$/.test(rule))
+  // "Bash(<words>:*)"; the words may hold a colon (a Windows path such as C:/...), only the last ":*" ends them
+  const prefixes = (rules) => rules.filter((rule) => /^Bash\([^()]+:\*\)$/.test(rule))
     .map((rule) => rule.slice(5, -3).split(/ +/))
   const matches = (words) => words.every((word, index) => [program, ...args][index]?.replaceAll("\\", "/") === word.replaceAll("\\", "/"))
   if (prefixes(profile.disallowedTools).some(matches)) throw new Error("The Workbench profile explicitly denies this command.")
@@ -137,10 +157,14 @@ export function workbenchCommand(profile, { program, args } = {}) {
   }
   if (SCRIPT.has(program)) {
     const invocation = args[0].replaceAll("\\", "/")
+    const cls = program === "node" && /\/cls\.mjs$/i.test(invocation)
+    if (cls && !clsOnBombshell(args.slice(1))) {
+      throw new Error("The layout-shift check runs only on bombshellwax.com: one page path or address, with --preview, --desktop or --runs 1-5.")
+    }
     const named = isAbsolute(args[0]) && allowed && (program === "python"
-      ? /\/update_log\.py$/i.test(invocation) && args[1] === "check"
-      : /\/cls\.mjs$/i.test(invocation))
-    return { program, args, named, approval: !named }
+      ? /\/update_log\.py$/i.test(invocation) && args[1] === "check" : cls)
+    // The layout-shift check loads the page in Chrome, so it runs outside the sandbox (network + browser).
+    return { program, args, named, browser: named && cls, approval: !named }
   }
   if (FILE_COMMANDS.has(program)) return { program, args, approval: !allowed }
   throw new Error("Unsupported Workbench command.")
@@ -178,6 +202,14 @@ export async function runWorkbenchTool(name, input) {
   }
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(?:path|pathext|systemroot|windir|temp|tmp|home|userprofile|appdata|localappdata|programfiles(?:\(x86\))?)$/i.test(key)))
+  if (command.browser && !command.approval) {
+    // Chrome needs the network and its own processes, so this one fixed script (outside the folder Codex can write)
+    // runs without the sandbox; clsOnBombshell already limited it to Bombshell's own pages.
+    const script = await realpath(command.args[0])
+    const { stdout, stderr } = await exec(process.execPath, [script, ...command.args.slice(1)],
+      { cwd: dirname(script), env, timeout: 10 * 60_000, maxBuffer: 256_000, windowsHide: true })
+    return [stdout, stderr].filter(Boolean).join("\n") || "Command completed."
+  }
   const mode = command.named || FILE_COMMANDS.has(command.program) ? "read-only" : "workspace-write"
   const sandbox = ["sandbox", ...(process.platform === "win32" ? [] : [process.platform === "darwin" ? "macos" : "linux"]),
     "-c", `sandbox_mode="${mode}"`, "-c", "sandbox_workspace_write.network_access=false",

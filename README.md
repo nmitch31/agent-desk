@@ -247,7 +247,7 @@ A **profile** sets the run's permission mode (never `bypassPermissions`), `allow
 
 With Auto Codex enabled, Workbench Implement and Adjust runs with a result schema can continue with Codex after a Claude usage limit. The runner keeps polling the original run ID and receives the final structured result there. Known Claude limits also route new eligible runs directly to Codex. Codex uses a 16,000-generated-token stop threshold checked at response boundaries.
 
-Codex Workbench runs use the Workbench tools for repository access. Denied Git operations stay blocked. Named checks run in the command sandbox with network disabled. Other Python calls and HTTPS reads outside the exact URL list show an Allow once or Deny card. HTTPS reads use GET and reject redirects.
+Codex Workbench runs use the Workbench tools for repository access. Denied Git operations stay blocked. The Full Update Log check runs in the command sandbox with network disabled. The layout-shift check (cls.mjs) loads pages in Chrome, so it runs outside the sandbox, and only for bombshellwax.com pages (a path or a bombshellwax.com address, with --preview, --desktop or --runs 1-5); any other address is refused. Files are read in parts and changed with edit_file; write_file does not replace files over 256 KB. Other Python calls and HTTPS reads outside the exact URL list show an Allow once or Deny card. HTTPS reads use GET and reject redirects.
 The page shows `workbench.shown` instead of the full prompt, and a structured answer as readable text.
 
 ## Run it all the time

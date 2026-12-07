@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import test from "node:test"
 import { loadConfig } from "../server/config.mjs"
 import { createDesk } from "../server/index.mjs"
-import { readPart, workbenchCommand, workbenchFile } from "../server/workbench-tools.mjs"
+import { clsOnBombshell, readPart, workbenchCommand, workbenchFile } from "../server/workbench-tools.mjs"
 
 test("Workbench profile commands preserve explicit denies and ask for Python or HTTPS outside the allowlist", () => {
   const policy = { allowedTools: ["Bash(git status:*)", "Bash(python -c:*)", "Bash(curl:*)"],
@@ -17,6 +17,20 @@ test("Workbench profile commands preserve explicit denies and ask for Python or 
   assert.equal(workbenchCommand(policy, { program: "curl", args: ["https://example.invalid/other"] }).approval, true)
   assert.throws(() => workbenchCommand(policy, { program: "git", args: ["push"] }), /explicitly denies/)
   assert.throws(() => workbenchCommand(policy, { program: "curl", args: ["-X", "POST", "https://example.invalid"] }), /one URL/)
+})
+
+test("The layout-shift check runs on its own only for bombshellwax.com pages", () => {
+  for (const ok of [["/"], ["/products/x", "--preview"], ["https://bombshellwax.com/blogs/news?a=1", "--desktop", "--runs", "3"],
+    ["https://www.bombshellwax.com/"], ["collections/all"], ["--preview", "/pages/faq"]]) assert.equal(clsOnBombshell(ok), true, ok.join(" "))
+  for (const bad of [[], ["https://evil.example/"], ["http://bombshellwax.com/"], ["https://bombshellwax.com.evil.example/"],
+    ["https://user@bombshellwax.com/"], ["https://bombshellwax.com:8443/"], ["/a", "/b"], ["/a", "--runs", "9"], ["--runs", "3", "/a"],
+    ["/a", "--headful"], ["httpx://bombshellwax.com/"]]) assert.equal(clsOnBombshell(bad), false, bad.join(" "))
+  const script = "C:/Users/thenm/Projects/dev/website-monthly-tracking/agent/shots/cls.mjs"
+  const policy = { allowedTools: [`Bash(node ${script}:*)`], disallowedTools: [] }
+  const ok = workbenchCommand(policy, { program: "node", args: [script, "/products/x", "--preview"] })
+  assert.equal(ok.browser, true)
+  assert.equal(ok.approval, false)
+  assert.throws(() => workbenchCommand(policy, { program: "node", args: [script, "https://evil.example/"] }), /only on bombshellwax\.com/)
 })
 
 test("Workbench file tools read long files in parts, edit in place, and never replace a file they could not read whole", async () => {
