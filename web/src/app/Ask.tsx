@@ -1,17 +1,17 @@
 // What a working reply is waiting on: multiple-choice questions (the desk's ask_user tool, as the terminal's
 // AskUserQuestion) or a permission prompt (Claude Code asking before an action). The run carries on once answered.
 import { useState } from "react"
-import { Check, MessageCircleQuestion, ShieldAlert } from "lucide-react"
+import { Check, MessageCircleQuestion, Send, ShieldAlert } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { answerPermission, answerQuestion, openPermission } from "@/shared/actions"
-import type { Ask, AskQuestion } from "@/shared/desk"
+import { answerPermission, answerQuestion, answerSend, openPermission } from "@/shared/actions"
+import { ago, type Ask, type AskQuestion } from "@/shared/desk"
 
 export function AskCards({ asks }: { asks: Ask[] }) {
   return (
     <div className="flex flex-col gap-3">
-      {asks.map((a) => (a.kind === "permission" ? <PermissionCard key={a.id} a={a} /> : <QuestionCard key={a.id} a={a} />))}
+      {asks.map((a) => (a.kind === "permission" ? <PermissionCard key={a.id} a={a} /> : a.kind === "send" ? <SendCard key={a.id} a={a} /> : <QuestionCard key={a.id} a={a} />))}
     </div>
   )
 }
@@ -110,6 +110,44 @@ function PermissionCard({ a }: { a: Extract<Ask, { kind: "permission" }> }) {
             onClick={() => void go(true, true)}>Always allow…</Button>
         )}
         <Button type="button" size="sm" variant="outline" className="rounded-full border-red-500/40 text-red-700 dark:text-red-300" disabled={sent} onClick={() => void go(false)}>Deny</Button>
+      </div>
+    </Frame>
+  )
+}
+
+// send_to_project: a message for another project's conversation, sent only once the person says so. The desk picked
+// where it goes (the project's idle recent conversation, or a new one); the person can choose a new one instead.
+function SendCard({ a }: { a: Extract<Ask, { kind: "send" }> }) {
+  const { projectName, message, wait, target, pinned } = a.payload
+  const [fresh, setFresh] = useState(false)
+  const [reason, setReason] = useState("")
+  const [sent, setSent] = useState(false)
+  const go = async (allow: boolean) => {
+    setSent(true)
+    const res = await answerSend(a.id, allow, reason, fresh)
+    if (!res?.ok) setSent(false)
+  }
+  const continuing = target && !fresh
+  return (
+    <Frame icon={<Send className="size-4" />} title={`Send this to ${projectName}?`}>
+      <p className="mb-1.5 text-[14px] leading-snug [overflow-wrap:anywhere]">
+        {continuing
+          ? <>Continues <a href={`#${target.thread}`} className="font-medium text-sky-700 underline dark:text-sky-300">{target.title}</a> ({target.busy ? "working now: it waits its turn" : `idle, last active ${ago(target.at)}`}).</>
+          : <>Starts a new {projectName} conversation, opened with the project's Start text.</>}
+        {wait && " This reply waits for theirs and reads it."}
+      </p>
+      {target && !pinned && (
+        <label className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" disabled={sent} checked={fresh} onChange={(e) => setFresh(e.target.checked)} /> Start a new conversation instead
+        </label>
+      )}
+      <pre className="mb-2 max-h-64 overflow-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{message}</pre>
+      <input type="text" disabled={sent} value={reason} placeholder="Why not? (optional, sent with Don't send)"
+        aria-label="Reason sent with Don't send" onChange={(e) => setReason(e.target.value)}
+        className="mb-2 w-full rounded-lg border bg-background px-3 py-2 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40" />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" className="rounded-full px-4" disabled={sent} onClick={() => void go(true)}>Send</Button>
+        <Button type="button" size="sm" variant="outline" className="rounded-full" disabled={sent} onClick={() => void go(false)}>Don't send</Button>
       </div>
     </Frame>
   )

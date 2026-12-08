@@ -126,6 +126,9 @@ const MCP_SCRIPT = join(import.meta.dirname, "desk-mcp.mjs")
 const HOOK_SCRIPT = join(import.meta.dirname, "codex-hook.mjs")
 const toml = (v) => JSON.stringify(String(v)) // a TOML basic string (same escapes as JSON) for codex -c key=value
 const ASK_NOTE = "To ask the user a multiple-choice question when you are blocked on a decision that is genuinely theirs, use the mcp__desk__ask_user tool (AskUserQuestion is not available here). It shows the question in Agent Desk and waits for their answer."
+// Page Claude runs in Careful mode also get send_to_project (a message to another project's conversation).
+const SEND_NOTE = "When work or a question belongs to another project (for example a prompt meant for another project's session), use the mcp__desk__send_to_project tool instead of printing a prompt for the user to copy and paste: the user confirms each send in Agent Desk, and the desk picks that project's idle conversation or starts a new one. Write the message so it stands on its own. Set wait when you need the other conversation's reply to carry on."
+const RECENT_MS = 12 * 3600 * 1000 // a project's latest conversation is continued only if it was active this recently
 const ASK_HOLD_MS = 25000 // how long one wait from the MCP server is held open before it asks again
 
 // A run profile: how a run started by another program on this computer (the review workbench, through /api/run) is
@@ -224,13 +227,13 @@ export class Desk {
     this.pump()
   }
 
-  send({ text, model, thread, project, images }) {
+  send({ text, model, thread, project, images, from, noSteer = false }) {
     const pics = this.checkImages(images)
     if (pics.error) return { ok: false, message: pics.error }
     let body = String(text || "").trim()
     if (!body && !pics.list.length) return { ok: false, message: "Type a message first." }
     if (!body) body = pics.list.length === 1 ? "Look at the attached image." : "Look at the attached images."
-    if (body.length > 20000) return { ok: false, message: "That message is over 20,000 characters." }
+    if (body.length > (from ? 40000 : 20000)) return { ok: false, message: `That message is over ${from ? "40,000" : "20,000"} characters.` }
     const pick = this.models[model] ? model : this.chosenModel()
     if (thread && !this.store.thread(thread).length) return { ok: false, message: "That conversation no longer exists." }
     // A message to a conversation whose Claude reply is still working goes straight into that run, as typing into the
@@ -238,7 +241,7 @@ export class Desk {
     if (thread) {
       const items = this.store.thread(thread)
       const running = items.find((r) => r.status === "running")
-      if (running && running.model === pick && !items.some((r) => r.status === "queued") && this.steer(running, body, pics.list)) {
+      if (!noSteer && running && running.model === pick && !items.some((r) => r.status === "queued") && this.steer(running, body, pics.list)) {
         return { ok: true, id: running.id, thread, steered: true, message: "Sent to the working reply: it reads this after its current step." }
       }
     }
@@ -256,7 +259,7 @@ export class Desk {
     const threadId = thread || randomUUID()
     if (this.store.state.archived[threadId]) { delete this.store.state.archived[threadId] }
     const saved = this.saveImages(id, pics.list)
-    this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(this.handoff() ? { style: "handoff" } : {}), ...(where ? { project: where } : {}) })
+    this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(this.handoff() ? { style: "handoff" } : {}), ...(where ? { project: where } : {}), ...(from ? { sentFrom: from } : {}) })
     this.pump()
     const r = this.store.find(id)
     return { ok: true, id, thread: threadId, ...(r?.switched ? { message: `Claude is at its usage limit${r.switched.until ? ` until ${clock(r.switched.until)}` : ""}, so Codex answers this one.` } : {}) }
@@ -752,7 +755,7 @@ export class Desk {
     const token = this.askToken(r)
     const system = [p.systemPrompt, token ? ASK_NOTE : ""].filter(Boolean).join("\n\n")
     if (system) args.push("--append-system-prompt", system)
-    if (token) args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token } } } }))
+    if (token) args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token, DESK_TOOLS: "ask" } } } }))
     // These flags take several values each, so every list ends at the next flag (the message goes in on stdin).
     if (p.allowedTools.length) args.push("--allowedTools", ...p.allowedTools)
     if (p.disallowedTools.length) args.push("--disallowedTools", ...p.disallowedTools)
@@ -771,14 +774,15 @@ export class Desk {
     // back, which tells the desk the run has read it (and puts it in the transcript where it landed).
     const args = ["-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages",
       "--verbose", "--include-partial-messages", "--prompt-suggestions",
-      "--permission-mode", this.config.permissionMode, "--append-system-prompt", this.askToken(r) ? `${this.systemPrompt(r)}\n\n${ASK_NOTE}` : this.systemPrompt(r)]
+      "--permission-mode", this.config.permissionMode, "--append-system-prompt", this.askToken(r) ? `${this.systemPrompt(r)}\n\n${ASK_NOTE}\n\n${SEND_NOTE}` : this.systemPrompt(r)]
     if (this.config.effort) args.push("--effort", this.config.effort)
     // Rules added from the page for "this desk's runs only" (permissions.mjs).
     if (existsSync(deskSettingsFile(this.config))) args.push("--settings", deskSettingsFile(this.config))
     // The desk's MCP server: questions (ask_user) and Claude Code's permission prompts (approve) reach the page.
     const token = this.askToken(r)
     if (token) {
-      const server = { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token } }
+      const list = (this.config.projects || []).map((p) => `${p.id} (${p.name})`).join(", ")
+      const server = { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token, DESK_PROJECT_LIST: list } }
       args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: server } }), "--permission-prompt-tool", "mcp__desk__approve")
     }
     for (const dir of this.project(r.project)?.addDirs || []) args.push("--add-dir", dir)
@@ -945,6 +949,117 @@ export class Desk {
     } catch { /* keep the stand-in title */ }
   }
 
+  // ---- Messages between conversations (send_to_project) ----
+  // Where a message from `r`'s conversation would go: { project, projectName, message, wait, target } for the card, or
+  // { error }. target = the conversation it continues ({ thread, title, at, busy }) or null for a new one.
+  sendPlan(r, payload) {
+    if (!r) return { error: "That run is not running." }
+    const message = String(payload?.message || "").trim()
+    if (!message) return { error: "send_to_project needs a message." }
+    if (message.length > 30000) return { error: "That message is over 30,000 characters; shorten it or point to a file instead." }
+    const want = String(payload?.conversation || "auto").trim()
+    const projects = this.config.projects || []
+    const known = projects.map((p) => `${p.id} (${p.name})`).join(", ")
+    let thread = ""
+    let proj
+    if (want !== "auto" && want !== "new") {
+      const items = this.store.thread(want)
+      if (!items.length) return { error: `No conversation ${want}. Use "auto", "new" or a conversation id.` }
+      thread = want
+      proj = this.project(items[0].project || "")
+      if (!proj) return { error: "That conversation has no project; send_to_project works between projects' conversations." }
+    } else {
+      const name = String(payload?.project || "").trim().toLowerCase()
+      proj = projects.find((p) => p.id.toLowerCase() === name) || projects.find((p) => p.name.toLowerCase() === name)
+      if (!proj) return { error: `Unknown project "${payload?.project || ""}". Projects: ${known}.` }
+    }
+    if (proj.missing) return { error: `The folder for ${proj.name} was not found: ${proj.path}` }
+    if (thread === r.thread) return { error: "That is this conversation." }
+    if (thread && this.store.state.meta[thread]?.workbench) return { error: "That conversation belongs to a workbench item; its turns come from the workbench." }
+    // Waiting on a conversation in its own project would wait behind itself (one run changing a repo at a time).
+    const wait = !!payload?.wait
+    if (wait && proj.id === (r.project || "")) return { error: "wait is not possible within this conversation's own project (the reply would wait behind this run). Send it without wait." }
+    // Writing back to the conversation that wrote to this one: while it waits, this reply already goes back to it;
+    // later, "auto" picks that conversation rather than another of its project's.
+    const origin = [...this.store.thread(r.thread)].reverse().find((x) => x.sentFrom)
+    const back = origin && this.store.thread(origin.sentFrom.thread)[0]?.project === proj.id ? origin.sentFrom : null
+    if (back && origin.id === r.id && isActive(this.store.find(back.request) || {}) && (!thread || thread === back.thread)) {
+      return { error: `"${back.title}" is waiting for this reply and gets it as soon as you finish: answer in your reply instead of sending a message.` }
+    }
+    const pick = want === "auto" && back && !this.store.state.archived[back.thread] ? this.threadInfo(back.thread) : null
+    const target = thread ? this.threadInfo(thread) : pick || (want === "auto" ? this.idleConversation(proj.id, r.thread) : null)
+    return { project: proj.id, projectName: proj.name, message, wait, target, pinned: !!thread, start: startText(proj) }
+  }
+
+  threadInfo(thread) {
+    const items = this.store.thread(thread)
+    if (!items.length) return null
+    const last = items[items.length - 1]
+    return { thread, title: this.store.state.titles[thread] || short(items[0].text, 80), at: last.finishedAt || last.at, busy: items.some(isActive) }
+  }
+
+  // The project's latest conversation, if it is idle, was active in the last RECENT_MS and its context is not nearly
+  // full (the person's own, workbench items' and archived ones aside).
+  idleConversation(project, exclude) {
+    const s = this.store.state
+    const byThread = new Map()
+    for (const r of s.requests) {
+      if (r.thread === exclude || s.archived[r.thread] || s.meta[r.thread]?.workbench) continue
+      const t = byThread.get(r.thread) || { project: null, last: null, busy: false }
+      if (t.project === null) t.project = r.project || ""
+      if (isActive(r)) t.busy = true
+      t.last = r
+      byThread.set(r.thread, t)
+    }
+    let best = null
+    for (const [thread, t] of byThread) {
+      if (t.project !== project) continue
+      const at = Date.parse(t.last.finishedAt || t.last.at)
+      if (!best || at > best.at) best = { thread, at, t }
+    }
+    if (!best || best.t.busy || Date.now() - best.at > RECENT_MS) return null
+    const done = [...this.store.thread(best.thread)].reverse().find((r) => r.contextTokens && r.contextWindow)
+    if (done && done.contextTokens / done.contextWindow > 0.6) return null
+    return this.threadInfo(best.thread)
+  }
+
+  // The person said Send: queue the message (never into a working run), opened with the project's Start text when it
+  // starts a new conversation. Checked again, since the target may have started working since the card appeared.
+  deliver(a, fresh) {
+    const r = this.store.find(a.request)
+    const p = a.payload
+    let target = fresh ? null : p.target
+    // A conversation picked by the desk that started working since gives way to a new one; one named by id waits.
+    if (target && !p.pinned && (this.threadInfo(target.thread)?.busy ?? true)) target = null
+    const title = this.store.state.titles[r?.thread] || "another conversation"
+    const fromName = this.project(r?.project || "")?.name
+    const framed = `Message from another Agent Desk conversation ("${title}"${fromName ? `, project ${fromName}` : ""}), sent with the user's OK${p.wait ? ". Answer in your reply as usual: it goes back to that conversation by itself when you finish, so don't send it a message" : ""}:\n\n${p.message}`
+    const text = target ? framed : `${p.start}\n\n---\n\n${framed}`
+    const model = target ? this.store.thread(target.thread).at(-1).model : undefined
+    const res = this.send({ text, model, thread: target?.thread || null, project: p.project, from: { thread: r?.thread, request: a.request, title }, noSteer: true })
+    if (!res.ok) return res
+    const sent = this.store.find(res.id)
+    return { ok: true, answer: { sent: true, id: res.id, thread: res.thread, fresh: !target, wait: p.wait, projectName: p.projectName,
+      title: target?.title || "new conversation", queued: sent?.status === "queued" } }
+  }
+
+  // send_to_project with wait: hold until the sent message's reply has finished (up to ASK_HOLD_MS per call).
+  askReply(token, { id }) {
+    const sender = this.runOfToken(token)
+    const r = this.store.find(String(id || ""))
+    if (!r || !sender || r.sentFrom?.request !== sender) return Promise.resolve({ ok: false, message: "Unknown message." })
+    const answer = (x) => ({ ok: true, done: true, status: x.status, result: x.result || x.error || "", thread: x.thread })
+    if (!isActive(r)) return Promise.resolve(answer(r))
+    return new Promise((resolve) => {
+      const t0 = Date.now()
+      const tick = setInterval(() => {
+        const x = this.store.find(r.id)
+        if (!x || !isActive(x)) { clearInterval(tick); resolve(x ? answer(x) : { ok: true, done: true, status: "gone", result: "" }) }
+        else if (Date.now() - t0 > ASK_HOLD_MS) { clearInterval(tick); resolve({ ok: true, done: false }) }
+      }, 500)
+    })
+  }
+
   // ---- Questions and permission prompts from a running Claude run (its desk MCP server) ----
   // Each normal Claude run gets its own token; the MCP server shows it on /api/ask and /api/ask/wait. Only runs the page
   // started get the server (a profile run keeps exactly its own program's rules), and only once the desk is listening.
@@ -968,8 +1083,8 @@ export class Desk {
   askOpen(token, { kind, payload }) {
     const request = this.runOfToken(token)
     if (!request || !this.jobs.has(request)) return { ok: false, message: "That run is not running." }
-    if (kind !== "question" && kind !== "permission") return { ok: false, message: "Unknown kind of prompt." }
-    const clean = kind === "question" ? cleanQuestions(payload?.questions) : permissionPrompt(payload)
+    if (!["question", "permission", "send"].includes(kind)) return { ok: false, message: "Unknown kind of prompt." }
+    const clean = kind === "question" ? cleanQuestions(payload?.questions) : kind === "send" ? this.sendPlan(this.store.find(request), payload) : permissionPrompt(payload)
     if (clean.error) return { ok: false, message: clean.error }
     // A Claude Code permission rule means nothing to Codex: its cards offer Allow once / Deny only.
     if (kind === "permission" && this.providerOf(this.store.find(request) || {}) === "openai") clean.rule = ""
@@ -1002,9 +1117,20 @@ export class Desk {
 
   // The page answers. A question: { answers: [{ picked: [labels], other }] } in the order asked. A permission prompt:
   // { allow: true } or { allow: false, reason }.
-  answer({ id, answers, allow, reason }) {
+  answer({ id, answers, allow, reason, fresh }) {
     const a = this.asks?.get(String(id || ""))
     if (!a || a.done) return { ok: false, message: "That question was already answered or its run ended." }
+    if (a.kind === "send") {
+      const why = String(reason || "").trim().slice(0, 2000)
+      if (!allow) {
+        this.settleAsk(a, { sent: false, declined: true, message: why ? `The user chose not to send it: ${why}` : "The user chose not to send it." })
+        return { ok: true, message: "Not sent." }
+      }
+      const out = this.deliver(a, !!fresh)
+      if (!out.ok) return out
+      this.settleAsk(a, out.answer)
+      return { ok: true, message: `Sent to ${out.answer.projectName}.` }
+    }
     if (a.kind === "permission") {
       const why = String(reason || "").trim().slice(0, 2000)
       this.settleAsk(a, allow ? { behavior: "allow" } : { behavior: "deny", message: why ? `The user denied this in Agent Desk: ${why}` : "The user denied this in Agent Desk." })
@@ -1025,7 +1151,7 @@ export class Desk {
 
   // A run that ends leaves no prompt waiting.
   endAsks(requestId) {
-    for (const a of this.asks?.values() || []) if (a.request === requestId && !a.done) this.settleAsk(a, a.kind === "permission" ? { behavior: "deny", message: "The run ended." } : "The run ended before the user answered.")
+    for (const a of this.asks?.values() || []) if (a.request === requestId && !a.done) this.settleAsk(a, a.kind === "permission" ? { behavior: "deny", message: "The run ended." } : a.kind === "send" ? { sent: false, message: "The run ended before the user answered." } : "The run ended before the user answered.")
     for (const [t, id] of this.tokens || []) if (id === requestId) this.tokens.delete(t)
   }
 

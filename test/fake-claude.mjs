@@ -66,6 +66,9 @@ function run(prompt) {
     out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "a1", content: [{ type: "text", text: "It is in app.json" }] }] } })
   }
   if (cue(prompt).includes("askme")) return viaDesk("ask_user", { questions: [{ question: "Red or blue?", header: "Color", options: [{ label: "Red" }, { label: "Blue", description: "The calm one" }] }] }, prompt)
+  // "sendme" sends to project beta (send_to_project; "toalpha": to alpha); "andwait" waits for its reply, "fresh" asks for a
+  // new conversation, "relay" sends "sendme toalpha" (so the receiver tries to write back).
+  if (cue(prompt).includes("sendme")) return viaDesk("send_to_project", { project: prompt.includes("toalpha") ? "alpha" : "beta", message: prompt.includes("relay") ? "sendme toalpha" : "Please check the beta tracker", wait: prompt.includes("andwait"), conversation: prompt.includes("fresh") ? "new" : "auto" }, prompt)
   if (cue(prompt).includes("permitme")) return viaDesk("approve", { tool_name: "Bash", input: { command: "rm -rf build", description: "Delete the build folder" } }, prompt)
   if (cue(prompt).includes("die")) process.exit(3)
   if (cue(prompt).includes("sleep")) return setInterval(() => {}, 1000)

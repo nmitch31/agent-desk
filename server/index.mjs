@@ -123,6 +123,8 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
       try {
         if (req.method === "POST" && url.pathname === "/api/ask") { const r = desk.askOpen(askKey, await readBody(req, 200_000)); return send(res, r.ok ? 200 : 400, r) }
         if (req.method === "POST" && url.pathname === "/api/ask/wait") { const r = await desk.askWait(askKey, await readBody(req)); return send(res, r.ok ? 200 : 400, r) }
+        // send_to_project with wait: the other conversation's reply.
+        if (req.method === "POST" && url.pathname === "/api/ask/reply") { const r = await desk.askReply(askKey, await readBody(req)); return send(res, r.ok ? 200 : 400, r) }
         return send(res, 404, { ok: false, message: "Not found." })
       } catch (e) {
         return send(res, 400, { ok: false, message: e instanceof Error ? e.message : String(e) })

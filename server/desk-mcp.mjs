@@ -3,11 +3,13 @@
 // person at the page, the way the terminal does:
 // - ask_user: multiple-choice questions (headless runs have no AskUserQuestion); the run waits for the answer.
 // - approve: Claude Code's permission prompt (--permission-prompt-tool); the run waits for Allow or Deny.
+// - send_to_project: a message to another project's conversation (the person confirms each one on a card); with
+//   wait, the run gets that conversation's reply back.
 // It talks only to the desk on this computer, with a token made for this one run (DESK_ASK_URL, DESK_ASK_TOKEN).
 // Codex runs get it too, with DESK_TOOLS=ask: only ask_user (Codex's permission prompts come through its hook).
 // No dependencies: MCP over stdio is newline-delimited JSON-RPC.
 
-import { askDesk } from "./ask-client.mjs"
+import { askDesk, replyOf } from "./ask-client.mjs"
 import { runWorkbenchTool, workbenchTools } from "./workbench-tools.mjs"
 
 const URL_BASE = process.env.DESK_ASK_URL || ""
@@ -45,6 +47,21 @@ const TOOLS = [
     inputSchema: QUESTION_SCHEMA,
   },
   {
+    name: "send_to_project",
+    description: "Send a message to a conversation in another Agent Desk project, instead of asking the person to copy and paste a prompt there. The person confirms each send on a card first. By default (conversation \"auto\") the desk continues that project's most recent conversation when it is idle and recent, and otherwise starts a new one that opens with the project's Start text. Use wait to get its reply back here when you need it to carry on; leave it off to hand the work over and finish." +
+      (process.env.DESK_PROJECT_LIST ? ` Projects: ${process.env.DESK_PROJECT_LIST}.` : ""),
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "The project's id or name." },
+        message: { type: "string", description: "The full message for the other conversation, written so it stands on its own." },
+        conversation: { type: "string", description: "\"auto\" (the default), \"new\" for a new conversation, or the id of a conversation to continue." },
+        wait: { type: "boolean", description: "Wait for the other conversation's reply and return it (not possible within your own project)." },
+      },
+      required: ["message"],
+    },
+  },
+  {
     name: "approve",
     description: "Permission prompt for Agent Desk (called by Claude Code itself, not by the model).",
     inputSchema: { type: "object", properties: { tool_name: { type: "string" }, input: { type: "object" }, tool_use_id: { type: "string" } }, required: ["tool_name"] },
@@ -68,6 +85,19 @@ async function tool(name, args) {
   if (name === "ask_user") {
     const answer = await ask("question", { questions: args?.questions || [] })
     return text(answer)
+  }
+  if (name === "send_to_project" && LISTED.some((t) => t.name === name)) {
+    // A plan the desk refuses (unknown project, waiting on its own project...) comes back as the tool's error, as said.
+    let a
+    try { a = await ask("send", { project: args?.project, message: args?.message, conversation: args?.conversation, wait: !!args?.wait }) }
+    catch (e) { return text(e.message, true) }
+    if (!a?.sent) return text(a?.message || "Not sent.", !a?.sent && !a?.declined)
+    const where = `[${a.title}](#${a.thread}) (${a.projectName}, ${a.fresh ? "a new conversation" : "continued an existing conversation"})`
+    if (!a.wait) return text(`Sent with the user's OK to ${where}. It ${a.queued ? "waits its turn there" : "starts there now"}; its reply shows in that conversation.`)
+    const r = await replyOf(URL_BASE, TOKEN, a.id)
+    return text(`Sent with the user's OK to ${where}. Its reply (${r.status}):
+
+${r.result || "(no reply text)"}`, r.status !== "done")
   }
   if (name === "approve" && LISTED.some((t) => t.name === "approve")) {
     const a = await ask("permission", { tool: String(args?.tool_name || "tool"), input: args?.input || {} })

@@ -54,6 +54,7 @@ export interface Request {
   kind?: "review" | "overflow" | "handover"
   auto?: boolean // an overflow the Auto Codex switch started (no click)
   from?: string
+  sentFrom?: { thread: string; request: string; title: string } // sent by another conversation (send_to_project), with the user's OK
   limited?: boolean // this Claude reply was stopped by the usage limit
   suggestion?: string // the follow-up prompt Claude predicts next (Tab in an empty message box fills it in)
   overflowed?: string // id of the Codex message that took this one over
@@ -90,6 +91,8 @@ export interface AskQuestion { question: string; header?: string; multiSelect?: 
 export type Ask =
   | { id: string; at: string; kind: "question"; payload: { questions: AskQuestion[] } }
   | { id: string; at: string; kind: "permission"; payload: { tool: string; what: string; description?: string; rule?: string } }
+  | { id: string; at: string; kind: "send"; payload: { project: string; projectName: string; message: string; wait: boolean; pinned: boolean; start: string;
+      target: { thread: string; title: string; at: string; busy: boolean } | null } }
 
 export interface State {
   generatedAt: string
@@ -164,7 +167,7 @@ export function group(state: State): Thread[] {
     // A reply waiting on a question or a permission prompt needs you before anything else.
     const waiting = items.find((r) => r.asking?.length)
     const needs = waiting
-      ? { id: waiting.id, asking: true, items: waiting.asking!.map((a) => (a.kind === "permission" ? `Allow ${a.payload.tool}: ${a.payload.what || "this action"}?` : a.payload.questions.map((q) => q.question).join(" / "))) }
+      ? { id: waiting.id, asking: true, items: waiting.asking!.map((a) => (a.kind === "permission" ? `Allow ${a.payload.tool}: ${a.payload.what || "this action"}?` : a.kind === "send" ? `Send a message to ${a.payload.projectName}?` : a.payload.questions.map((q) => q.question).join(" / "))) }
       : finished?.needs?.length ? { id: finished.id, items: finished.needs } : null
     return {
       id, items, first: items[0], last, chip, needs,
