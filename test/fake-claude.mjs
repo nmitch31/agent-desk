@@ -17,12 +17,17 @@ const session = flag("--session-id") || flag("--resume")
 const model = `claude-${flag("--model")}-5-5`
 const out = (e) => process.stdout.write(`${JSON.stringify({ session_id: session, ...e })}\n`)
 const resumed = args.includes("--resume") ? "resumed" : "new"
+// Which desk tools a run was given (DESK_TOOLS; none = all), and whether it has permission prompts.
+const deskTools = () => {
+  const only = JSON.parse(flag("--mcp-config") || "{}").mcpServers?.desk?.env?.DESK_TOOLS
+  return `${only ? ` (${only})` : ""}${args.includes("--permission-prompt-tool") ? "" : " without prompts"}`
+}
 
 function finish(prompt, answer) {
   // --prompt-suggestions: the CLI sends the predicted next prompt after the result.
   if (args.includes("--prompt-suggestions") && cue(prompt).includes("suggestme")) suggest = true
   const system = flag("--append-system-prompt") || ""
-  const where = `ran in ${basename(process.cwd())}; ${system.includes("This conversation is for the project") ? `told about ${/project "([^"]+)"/.exec(system)[1]}` : "no project"}; ${system.includes("hand-off mode") ? "hand-off" : "with me"}; ${args.includes("--mcp-config") ? "desk tools" : "no desk tools"}${args.includes("NotebookEdit") ? "; writing tools denied" : ""}`
+  const where = `ran in ${basename(process.cwd())}; ${system.includes("This conversation is for the project") ? `told about ${/project "([^"]+)"/.exec(system)[1]}` : "no project"}; ${system.includes("hand-off mode") ? "hand-off" : "with me"}; ${args.includes("--mcp-config") ? `desk tools${deskTools()}` : "no desk tools"}${args.includes("NotebookEdit") ? "; writing tools denied" : ""}`
   const limit = cue(prompt).includes("overlimit") // the plan's usage limit stops it
   const text = limit ? "You've hit your session limit · resets 3pm" : cue(prompt).includes("fail") ? "It broke." : `Done (${resumed}): ${answer}\n\nSee https://example.com/pr/1.\n\n${where}\n\n## What you need to do\n- Approve the PR\n- Sign in to the dashboard`
   out({ type: "result", subtype: "success", is_error: limit || cue(prompt).includes("fail"), result: text, ...(limit ? { api_error_status: 429 } : {}), num_turns: 2, duration_ms: 1500,

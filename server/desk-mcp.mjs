@@ -6,7 +6,9 @@
 // - send_to_project: a message to another project's conversation (the person confirms each one on a card); with
 //   wait, the run gets that conversation's reply back.
 // It talks only to the desk on this computer, with a token made for this one run (DESK_ASK_URL, DESK_ASK_TOKEN).
-// Codex runs get it too, with DESK_TOOLS=ask: only ask_user (Codex's permission prompts come through its hook).
+// DESK_TOOLS picks what a run sees: "ask" = ask_user only (workbench Discuss); "page" = ask_user + send_to_project (Codex
+// in Careful mode; its permission prompts come through its hook); "send" = send_to_project only (Hand off mode, which never
+// waits for the person: the desk sends at once, no card); unset = everything (Claude in Careful mode).
 // No dependencies: MCP over stdio is newline-delimited JSON-RPC.
 
 import { askDesk, replyOf } from "./ask-client.mjs"
@@ -68,8 +70,8 @@ const TOOLS = [
   },
 ]
 
-const LISTED = process.env.DESK_TOOLS === "workbench" ? workbenchTools
-  : process.env.DESK_TOOLS === "ask" ? TOOLS.filter((t) => t.name === "ask_user") : TOOLS
+const ONLY = { ask: ["ask_user"], page: ["ask_user", "send_to_project"], send: ["send_to_project"] }[process.env.DESK_TOOLS || ""]
+const LISTED = process.env.DESK_TOOLS === "workbench" ? workbenchTools : ONLY ? TOOLS.filter((t) => ONLY.includes(t.name)) : TOOLS
 
 const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`)
 const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) })
@@ -92,10 +94,11 @@ async function tool(name, args) {
     try { a = await ask("send", { project: args?.project, message: args?.message, conversation: args?.conversation, wait: !!args?.wait }) }
     catch (e) { return text(e.message, true) }
     if (!a?.sent) return text(a?.message || "Not sent.", !a?.sent && !a?.declined)
-    const where = `[${a.title}](#${a.thread}) (${a.projectName}, ${a.fresh ? "a new conversation" : "continued an existing conversation"})`
-    if (!a.wait) return text(`Sent with the user's OK to ${where}. It ${a.queued ? "waits its turn there" : "starts there now"}; its reply shows in that conversation.`)
+    const where = `[${a.title}](#${a.thread}) (${a.projectName}, ${a.fresh ? "a new conversation" : "continued an existing conversation"}${a.auto ? "; sent at once in hand-off mode" : ""})`
+    const how = a.auto ? "Sent" : "Sent with the user's OK"
+    if (!a.wait) return text(`${how} to ${where}. It ${a.queued ? "waits its turn there" : "starts there now"}; its reply shows in that conversation.`)
     const r = await replyOf(URL_BASE, TOKEN, a.id)
-    return text(`Sent with the user's OK to ${where}. Its reply (${r.status}):
+    return text(`${how} to ${where}. Its reply (${r.status}):
 
 ${r.result || "(no reply text)"}`, r.status !== "done")
   }

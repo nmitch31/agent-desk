@@ -505,7 +505,7 @@ describe("desk end to end with a fake claude", () => {
     assert.deepEqual([cq.kind, cq.payload.questions[0].question], ["question", "Red or blue?"])
     await post("/api/answer", { id: cq.id, answers: [{ picked: ["Red"], other: "" }] })
     await until((s) => s.requests.find((r) => r.id === c.id)?.status === "done")
-    assert.match((await (await fetch(`${base}/api/request/${c.id}`)).json()).result, /^ask_user said: The user answered in Agent Desk:\n\nQ: Red or blue\?\nA: Red \(tools: ask_user; approval "approve"\)/)
+    assert.match((await (await fetch(`${base}/api/request/${c.id}`)).json()).result, /^ask_user said: The user answered in Agent Desk:\n\nQ: Red or blue\?\nA: Red \(tools: ask_user,send_to_project; approval "approve"\)/)
 
     const was = desk.config.permissionMode
     desk.config.permissionMode = "auto"
@@ -573,7 +573,7 @@ describe("desk end to end with a fake claude", () => {
     let s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
     assert.equal(s.requests.find((r) => r.id === a.id).style, "handoff")
     const full = (await (await fetch(`${base}/api/request/${a.id}`)).json()).result
-    assert.match(full, /ran in alpha; told about Alpha; hand-off; no desk tools/) // no question tool, no permission prompts
+    assert.match(full, /ran in alpha; told about Alpha; hand-off; desk tools \(send\) without prompts/) // only send_to_project (sent at once): no question tool, no permission prompts
     // Back to With me: the next message checks in again; the earlier one keeps its mode.
     await post("/api/style", { style: "careful" })
     const b = await (await post("/api/send", { text: "here task", model: "sonnet", thread: a.thread })).json()

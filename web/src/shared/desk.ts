@@ -54,7 +54,7 @@ export interface Request {
   kind?: "review" | "overflow" | "handover"
   auto?: boolean // an overflow the Auto Codex switch started (no click)
   from?: string
-  sentFrom?: { thread: string; request: string; title: string } // sent by another conversation (send_to_project), with the user's OK
+  sentFrom?: { thread: string; request: string; title: string; auto?: boolean; depth?: number } // sent by another conversation (send_to_project): with the user's OK, or at once in hand-off mode (auto)
   limited?: boolean // this Claude reply was stopped by the usage limit
   suggestion?: string // the follow-up prompt Claude predicts next (Tab in an empty message box fills it in)
   overflowed?: string // id of the Codex message that took this one over

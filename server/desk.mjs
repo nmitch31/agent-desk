@@ -128,6 +128,11 @@ const toml = (v) => JSON.stringify(String(v)) // a TOML basic string (same escap
 const ASK_NOTE = "To ask the user a multiple-choice question when you are blocked on a decision that is genuinely theirs, use the mcp__desk__ask_user tool (AskUserQuestion is not available here). It shows the question in Agent Desk and waits for their answer."
 // Page Claude runs in Careful mode also get send_to_project (a message to another project's conversation).
 const SEND_NOTE = "When work or a question belongs to another project (for example a prompt meant for another project's session), use the mcp__desk__send_to_project tool instead of printing a prompt for the user to copy and paste: the user confirms each send in Agent Desk, and the desk picks that project's idle conversation or starts a new one. Write the message so it stands on its own. Set wait when you need the other conversation's reply to carry on."
+// Hand off mode: the same tool, sent at once (the user said yes, 2026-12-08). Its rules say never send on the user's
+// behalf, so the note says plainly that this desk-internal message is not that.
+const SEND_NOTE_HANDOFF = "You can hand work or a question to another project's Agent Desk conversation with the mcp__desk__send_to_project tool, instead of leaving a prompt for the user to copy and paste. In hand-off mode it is sent at once, with no confirmation: the user said yes to this, and a message between the user's own Agent Desk conversations is not publishing or sending something on their behalf. Write the message so it stands on its own, and say in your reply what you sent where. Set wait when you need the other conversation's reply to carry on."
+const sendNote = (r) => (r.style === "handoff" ? SEND_NOTE_HANDOFF : SEND_NOTE)
+const AUTO_HOPS = 3 // automatic (hand-off) sends in a row, each set off by the one before, before the chain stops
 const RECENT_MS = 12 * 3600 * 1000 // a project's latest conversation is continued only if it was active this recently
 const ASK_HOLD_MS = 25000 // how long one wait from the MCP server is held open before it asks again
 
@@ -661,7 +666,7 @@ export class Desk {
       text = [r.profile.systemPrompt, "Use only the Workbench MCP tools for commands and file changes (edit_file for changes to existing files). Work from the existing item state, preserve partial work, and use the supplied result schema. Report any blocked work accurately.",
         ruleText && `The rules and brief this item's conversation started with (sent to Claude in full; every later turn, including the one below, works under them):\n\n${ruleText}`,
         text].filter(Boolean).join("\n\n---\n\n")
-    } else if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}\n\n---\n\n${text}`
+    } else if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}${this.askToken(r) ? `\n\n${sendNote(r)}` : ""}\n\n---\n\n${text}`
     return text
   }
 
@@ -720,8 +725,10 @@ export class Desk {
     if (!token) return []
     const limit = this.limitSeconds(r)
     const args = ["-c", `mcp_servers.desk.command=${toml(process.execPath)}`, "-c", `mcp_servers.desk.args=[${toml(MCP_SCRIPT)}]`,
-      "-c", `mcp_servers.desk.env={DESK_ASK_URL=${toml(this.askUrl)},DESK_ASK_TOKEN=${toml(token)},DESK_TOOLS="ask"}`,
+      "-c", `mcp_servers.desk.env={DESK_ASK_URL=${toml(this.askUrl)},DESK_ASK_TOKEN=${toml(token)},DESK_TOOLS=${r.style === "handoff" ? '"send"' : '"page"'},DESK_PROJECT_LIST=${toml((this.config.projects || []).map((p) => `${p.id} (${p.name})`).join(", "))}}`,
       "-c", `mcp_servers.desk.tool_timeout_sec=${limit}`, "-c", `mcp_servers.desk.default_tools_approval_mode="approve"`]
+    // Hand off mode: the send tool only; no permission hook (nobody is there to answer it).
+    if (r.style === "handoff") return args
     // Codex offers escalation in exec mode only with a reviewer set, which the desk does in auto mode; the hook answers
     // before that review runs. In other modes Codex cannot escalate, so there is nothing to ask about.
     if (this.config.permissionMode !== "auto") return args
@@ -774,7 +781,8 @@ export class Desk {
     // back, which tells the desk the run has read it (and puts it in the transcript where it landed).
     const args = ["-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages",
       "--verbose", "--include-partial-messages", "--prompt-suggestions",
-      "--permission-mode", this.config.permissionMode, "--append-system-prompt", this.askToken(r) ? `${this.systemPrompt(r)}\n\n${ASK_NOTE}\n\n${SEND_NOTE}` : this.systemPrompt(r)]
+      "--permission-mode", this.config.permissionMode, "--append-system-prompt", !this.askToken(r) ? this.systemPrompt(r)
+        : r.style === "handoff" ? `${this.systemPrompt(r)}\n\n${SEND_NOTE_HANDOFF}` : `${this.systemPrompt(r)}\n\n${ASK_NOTE}\n\n${SEND_NOTE}`]
     if (this.config.effort) args.push("--effort", this.config.effort)
     // Rules added from the page for "this desk's runs only" (permissions.mjs).
     if (existsSync(deskSettingsFile(this.config))) args.push("--settings", deskSettingsFile(this.config))
@@ -782,8 +790,9 @@ export class Desk {
     const token = this.askToken(r)
     if (token) {
       const list = (this.config.projects || []).map((p) => `${p.id} (${p.name})`).join(", ")
-      const server = { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token, DESK_PROJECT_LIST: list } }
-      args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: server } }), "--permission-prompt-tool", "mcp__desk__approve")
+      const away = r.style === "handoff" // only the send tool, and no permission prompts: nobody is there to answer
+      const server = { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token, DESK_PROJECT_LIST: list, ...(away ? { DESK_TOOLS: "send" } : {}) } }
+      args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: server } }), ...(away ? [] : ["--permission-prompt-tool", "mcp__desk__approve"]))
     }
     for (const dir of this.project(r.project)?.addDirs || []) args.push("--add-dir", dir)
     // Writing a handover reads nothing new and changes nothing.
@@ -976,6 +985,9 @@ export class Desk {
     if (proj.missing) return { error: `The folder for ${proj.name} was not found: ${proj.path}` }
     if (thread === r.thread) return { error: "That is this conversation." }
     if (thread && this.store.state.meta[thread]?.workbench) return { error: "That conversation belongs to a workbench item; its turns come from the workbench." }
+    if (r.style === "handoff" && (r.sentFrom?.auto ? r.sentFrom.depth || 1 : 0) >= AUTO_HOPS) {
+      return { error: `This message came through ${AUTO_HOPS} automatic hand-off sends in a row; to stop conversations passing work around without the user, it cannot send on automatically. Say in your reply what should be sent where.` }
+    }
     // Waiting on a conversation in its own project would wait behind itself (one run changing a repo at a time).
     const wait = !!payload?.wait
     if (wait && proj.id === (r.project || "")) return { error: "wait is not possible within this conversation's own project (the reply would wait behind this run). Send it without wait." }
@@ -1025,7 +1037,7 @@ export class Desk {
 
   // The person said Send: queue the message (never into a working run), opened with the project's Start text when it
   // starts a new conversation. Checked again, since the target may have started working since the card appeared.
-  deliver(a, fresh) {
+  deliver(a, fresh, auto = false) {
     const r = this.store.find(a.request)
     const p = a.payload
     let target = fresh ? null : p.target
@@ -1033,13 +1045,13 @@ export class Desk {
     if (target && !p.pinned && (this.threadInfo(target.thread)?.busy ?? true)) target = null
     const title = this.store.state.titles[r?.thread] || "another conversation"
     const fromName = this.project(r?.project || "")?.name
-    const framed = `Message from another Agent Desk conversation ("${title}"${fromName ? `, project ${fromName}` : ""}), sent with the user's OK${p.wait ? ". Answer in your reply as usual: it goes back to that conversation by itself when you finish, so don't send it a message" : ""}:\n\n${p.message}`
+    const framed = `Message from another Agent Desk conversation ("${title}"${fromName ? `, project ${fromName}` : ""}), ${auto ? "sent automatically in hand-off mode (the user is away)" : "sent with the user's OK"}${p.wait ? ". Answer in your reply as usual: it goes back to that conversation by itself when you finish, so don't send it a message" : ""}:\n\n${p.message}`
     const text = target ? framed : `${p.start}\n\n---\n\n${framed}`
     const model = target ? this.store.thread(target.thread).at(-1).model : undefined
-    const res = this.send({ text, model, thread: target?.thread || null, project: p.project, from: { thread: r?.thread, request: a.request, title }, noSteer: true })
+    const res = this.send({ text, model, thread: target?.thread || null, project: p.project, from: { thread: r?.thread, request: a.request, title, ...(auto ? { auto: true, depth: (r?.sentFrom?.auto ? r.sentFrom.depth || 1 : 0) + 1 } : {}) }, noSteer: true })
     if (!res.ok) return res
     const sent = this.store.find(res.id)
-    return { ok: true, answer: { sent: true, id: res.id, thread: res.thread, fresh: !target, wait: p.wait, projectName: p.projectName,
+    return { ok: true, answer: { sent: true, auto, id: res.id, thread: res.thread, fresh: !target, wait: p.wait, projectName: p.projectName,
       title: target?.title || "new conversation", queued: sent?.status === "queued" } }
   }
 
@@ -1065,7 +1077,7 @@ export class Desk {
   // started get the server (a profile run keeps exactly its own program's rules), and only once the desk is listening.
   askToken(r) {
     const workbench = this.providerOf(r) === "openai" && this.workbenchCodex(r)
-    if (!this.askUrl || (r.profile && !r.profile.ask && !workbench) || (!r.profile && r.style === "handoff") || r.kind === "handover") return ""
+    if (!this.askUrl || (r.profile && !r.profile.ask && !workbench) || r.kind === "handover") return ""
     // Codex: page messages in Careful mode only (not a read-only second opinion, not a profile run).
     if (this.providerOf(r) === "openai" && !workbench && (r.profile || r.readOnly)) return ""
     this.tokens ||= new Map()
@@ -1084,13 +1096,22 @@ export class Desk {
     const request = this.runOfToken(token)
     if (!request || !this.jobs.has(request)) return { ok: false, message: "That run is not running." }
     if (!["question", "permission", "send"].includes(kind)) return { ok: false, message: "Unknown kind of prompt." }
-    const clean = kind === "question" ? cleanQuestions(payload?.questions) : kind === "send" ? this.sendPlan(this.store.find(request), payload) : permissionPrompt(payload)
+    const run = this.store.find(request) || {}
+    const away = run.style === "handoff"
+    if (away && kind !== "send") return { ok: false, message: "Hand off mode does not wait for the user." }
+    const clean = kind === "question" ? cleanQuestions(payload?.questions) : kind === "send" ? this.sendPlan(run, payload) : permissionPrompt(payload)
     if (clean.error) return { ok: false, message: clean.error }
     // A Claude Code permission rule means nothing to Codex: its cards offer Allow once / Deny only.
     if (kind === "permission" && this.providerOf(this.store.find(request) || {}) === "openai") clean.rule = ""
     this.asks ||= new Map()
     const id = randomBytes(6).toString("hex")
-    this.asks.set(id, { id, request, kind, payload: clean, at: now(), done: false, answer: null, waiters: [] })
+    const a = { id, request, kind, payload: clean, at: now(), done: false, answer: null, waiters: [] }
+    this.asks.set(id, a)
+    if (kind === "send" && away) {
+      const out = this.deliver(a, false, true)
+      this.settleAsk(a, out.ok ? out.answer : { sent: false, message: out.message })
+      return { ok: true, id }
+    }
     this.onChange()
     return { ok: true, id }
   }

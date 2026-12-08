@@ -20,7 +20,7 @@ const out = (e) => process.stdout.write(`${JSON.stringify(e)}\n`)
 const setting = (key) => { const a = args.find((x) => x.startsWith(`${key}=`)); return a === undefined ? undefined : a.slice(key.length + 1) }
 const tomlString = (s) => JSON.parse(s) // the desk writes TOML basic strings, which read as JSON strings
 
-function askViaMcp() {
+function askViaMcp(tool = "ask_user", input = { questions: [{ question: "Red or blue?", options: [{ label: "Red" }, { label: "Blue" }] }] }) {
   const command = setting("mcp_servers.desk.command")
   if (!command) return Promise.resolve("no desk MCP server")
   const env = {}
@@ -34,9 +34,9 @@ function askViaMcp() {
       if (m.id === 1) send({ id: 2, method: "tools/list" })
       if (m.id === 2) {
         tools = m.result.tools.map((t) => t.name).join(",")
-        send({ id: 3, method: "tools/call", params: { name: "ask_user", arguments: { questions: [{ question: "Red or blue?", options: [{ label: "Red" }, { label: "Blue" }] }] } } })
+        send({ id: 3, method: "tools/call", params: { name: tool, arguments: input } })
       }
-      if (m.id === 3) { child.kill(); resolve(`ask_user said: ${m.result.content[0].text} (tools: ${tools}; approval ${setting("mcp_servers.desk.default_tools_approval_mode")})`) }
+      if (m.id === 3) { child.kill(); resolve(`${tool} said: ${m.result.content[0].text} (tools: ${tools}; approval ${setting("mcp_servers.desk.default_tools_approval_mode")})`) }
     })
     send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-codex", version: "0" } } })
   })
@@ -94,7 +94,8 @@ out({ type: "item.started", item: { id: "item_1", type: "command_execution", com
 out({ type: "item.completed", item: { id: "item_1", type: "command_execution", command: "/bin/zsh -lc 'ls'", exit_code: 0, status: "completed" } })
 if (prompt.includes("codexfail")) { out({ type: "turn.failed", error: { message: "The model refused." } }); process.exit(1) }
 const workbench = args.includes("--output-schema")
-const answer = workbench ? await workbenchReply() : prompt.includes("askme") ? await askViaMcp() : prompt.includes("permitme") ? await askViaHook() : ""
+// "sendme" calls send_to_project (to project beta) the same way.
+const answer = workbench ? await workbenchReply() : prompt.includes("sendme") ? await askViaMcp("send_to_project", { project: "beta", message: "Codex says hi" }) : prompt.includes("askme") ? await askViaMcp() : prompt.includes("permitme") ? await askViaHook() : ""
 if (workbench && answer === null) { out({ type: "turn.failed", error: { message: "shared rollout token budget exhausted" } }); process.exit(1) }
 out({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: answer || `Codex ${resume ? "resumed" : "new"} [${args.join(" ")}] saw: ${prompt}` } })
 out({ type: "turn.completed", usage: { input_tokens: 5000, cached_input_tokens: 4000, output_tokens: 50 } })

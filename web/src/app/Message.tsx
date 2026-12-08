@@ -24,7 +24,7 @@ export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest
         <div className="mb-1 text-xs text-muted-foreground">You · {local(r.at)}</div>
         {r.sentFrom && (
           <div className="mb-1 text-xs text-muted-foreground">
-            Sent from <a href={`#${r.sentFrom.thread}`} className="font-medium text-sky-700 underline dark:text-sky-300">{r.sentFrom.title}</a> with your OK
+            Sent from <a href={`#${r.sentFrom.thread}`} className="font-medium text-sky-700 underline dark:text-sky-300">{r.sentFrom.title}</a> {r.sentFrom.auto ? "automatically (hand off mode)" : "with your OK"}
           </div>
         )}
         <div className="w-fit max-w-full rounded-2xl rounded-tl-sm bg-muted px-3.5 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{r.text}</div>

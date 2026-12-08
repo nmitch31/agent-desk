@@ -17,7 +17,7 @@ test("a conversation sends to another project's conversation with the person's O
     { id: "beta", name: "Beta", path: join(dir, "beta"), start: "Connect to Beta and pull." },
   ]))
   const config = loadConfig({ DESK_DATA: dir, DESK_CLAUDE: join(import.meta.dirname, "fake-claude.mjs"), DESK_WORKDIR: dir,
-    DESK_CODEX: join(dir, "no-codex"), DESK_AUTO_TITLE: "0", DESK_PROJECTS: join(dir, "projects.json"), DESK_TOKEN: "" })
+    DESK_CODEX: join(import.meta.dirname, "fake-codex.mjs"), CODEX_HOME: join(dir, "codex-home"), DESK_OPENAI_MODELS: "gpt-test=GPT Test", DESK_AUTO_TITLE: "0", DESK_PROJECTS: join(dir, "projects.json"), DESK_TOKEN: "" })
   const { server, desk } = createDesk(config)
   try {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -86,10 +86,31 @@ test("a conversation sends to another project's conversation with the person's O
     await post("/api/answer", { id: hc.id, allow: false })
     await reply(h.id)
 
-    // 6. Hand off mode has no desk tools at all.
+    // 9. Codex (Careful mode) gets the same tool and the same card.
+    const k = await post("/api/send", { text: "sendme from codex", model: "gpt-test", project: "alpha" })
+    const kc = await card(k.id)
+    assert.deepEqual([kc.kind, kc.payload.message], ["send", "Codex says hi"])
+    await post("/api/answer", { id: kc.id, allow: true })
+    assert.match(await reply(k.id), /^send_to_project said: Sent with the user's OK to /)
+
+    // 6. Hand off mode sends at once, no card (the user said yes, 2026-12-08), for Claude and Codex; the message says so.
     await post("/api/style", { style: "handoff" })
+    const before = beta(await state()).length
     const f = await post("/api/send", { text: "sendme while away", model: "sonnet", project: "alpha" })
-    assert.match(await reply(f.id), /no desk MCP server/)
+    assert.match(await reply(f.id), /send_to_project said: Sent to .*; sent at once in hand-off mode\)\. It /)
+    s = await state()
+    const away = beta(s).at(-1)
+    assert.equal(beta(s).length, before + 1)
+    assert.deepEqual([away.sentFrom.auto, away.sentFrom.depth], [true, 1])
+    assert.match(away.text, /sent automatically in hand-off mode \(the user is away\):\n\nPlease check the beta tracker$/)
+    const fc = await post("/api/send", { text: "sendme from codex away", model: "gpt-test", project: "alpha" })
+    assert.match(await reply(fc.id), /^send_to_project said: Sent to .*sent at once in hand-off mode/)
+
+    // 10. A chain of automatic sends stops after three in a row.
+    desk.store.update(away.id, { sentFrom: { ...away.sentFrom, depth: 3 } })
+    const plan = desk.sendPlan({ ...desk.store.find(away.id), style: "handoff" }, { project: "alpha", message: "and on" })
+    assert.match(plan.error, /3 automatic hand-off sends in a row/)
+    await until((x) => !x.requests.some((r) => r.status === "queued" || r.status === "running"))
   } finally {
     desk.stopAll()
     server.closeAllConnections()
