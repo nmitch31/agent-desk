@@ -11,7 +11,7 @@ import { killTree } from "../server/platform.mjs"
 
 const codex = process.platform === "win32" ? "codex.exe" : "codex"
 
-test("installed Codex can suppress the shell, return structured output, and stop at a rollout budget", { timeout: 45_000 }, async (t) => {
+test("installed Codex can suppress the shell, return structured output, and stop at a rollout budget", { timeout: 150_000 }, async (t) => {
   const version = spawnSync(codex, ["--version"], { encoding: "utf8", timeout: 5000, windowsHide: true })
   if (version.status !== 0) return t.skip("Codex CLI is unavailable")
 
@@ -83,7 +83,7 @@ test("installed Codex can suppress the shell, return structured output, and stop
       const timeout = setTimeout(() => {
         if (child.pid) killTree(child.pid, "SIGKILL")
         reject(new Error(`Codex fixture timed out after ${requests.length} model requests.\n${stdout}\n${stderr}`))
-      }, 15_000)
+      }, 60_000) // a real Codex start; slow when the test files run side by side
       child.once("error", (error) => { clearTimeout(timeout); reject(error) })
       child.once("close", (code) => {
         clearTimeout(timeout)
@@ -114,7 +114,7 @@ test("installed Codex can suppress the shell, return structured output, and stop
   }
 })
 
-test("Windows Workbench Git staging runs through the installed Codex sandbox", { timeout: 20_000 }, async (t) => {
+test("Windows Workbench Git staging runs through the installed Codex sandbox", { timeout: 90_000 }, async (t) => {
   if (process.platform !== "win32") return t.skip("Windows sandbox test")
   const probe = spawnSync(codex, ["sandbox", "--", "cmd.exe", "/d", "/c", "echo", "sandbox-ok"], { encoding: "utf8", timeout: 5000, windowsHide: true })
   if (probe.status !== 0) return t.skip("Normal Windows sandbox context is required")

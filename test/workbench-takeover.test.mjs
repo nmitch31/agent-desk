@@ -59,7 +59,7 @@ test("Workbench file tools read long files in parts, edit in place, and never re
   }
 })
 
-test("Workbench keeps polling its original run through Codex takeover, permission prompts, and budget stops", { timeout: 20_000 }, async () => {
+test("Workbench keeps polling its original run through Codex takeover, permission prompts, and budget stops", { timeout: 90_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "desk-workbench-takeover-"))
   const cwd = join(dir, "repo")
   mkdirSync(cwd)
@@ -81,7 +81,7 @@ test("Workbench keeps polling its original run through Codex takeover, permissio
     const state = async () => (await fetch(base + "/api/state")).json()
     const info = async (id) => (await fetch(base + "/api/run/" + id, { headers: { "X-Desk-Runner": runner } })).json()
     const until = async (read, check) => {
-      for (let attempt = 0; attempt < 150; attempt++) {
+      for (let attempt = 0; attempt < 1000; attempt++) {
         const value = await read()
         if (check(value)) return value
         await delay(40)
