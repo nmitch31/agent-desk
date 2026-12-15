@@ -2,7 +2,7 @@
 // steps, status, screenshots, self-checks and buttons) above the item's own desk conversation, where every Discuss,
 // Implement and Adjust turn shows live. The message box under it discusses the step (no changes), adjusts a change
 // that is waiting for your check, or, while a turn is working, adds to it.
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react"
 import { useFollowBottom } from "./useFollowBottom"
 import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, ExternalLink, ImagePlus, X } from "lucide-react"
 
@@ -77,10 +77,11 @@ function FamilyRow({ f, selected, onPick }: { f: WbFamily; selected: boolean; on
 }
 
 // ── the item ────────────────────────────────────────────────────────────────────────────────────
-export function WorkbenchItem({ wb, root, thread, state, now, onBack }: {
-  wb: WbState; root: string; thread: Thread | undefined; state: State; now: number; onBack: () => void
+export function WorkbenchItem({ wb, root, thread, threads, state, now, onBack }: {
+  wb: WbState; root: string; thread: Thread | undefined; threads: Thread[]; state: State; now: number; onBack: () => void
 }) {
   const fam = families(wb).find((f) => f.root === root)
+  const parts = itemParts(fam, state.workbench.month || "", thread, threads, state) // "2026-11", as conversations are tagged (wb.month is "November 2026")
   // The card shows the workbench's current item when it is this one; otherwise ask the workbench to open it (its
   // first unfinished step, else the last step), as clicking it in the old side list did.
   const cur = wb.current?.root === root ? wb.current : null
@@ -118,7 +119,7 @@ export function WorkbenchItem({ wb, root, thread, state, now, onBack }: {
           </div>
         </header>
         <Notes wb={wb} />
-        <ItemThread thread={thread} state={state} now={now}
+        <ItemThread parts={parts} state={state} now={now}
           top={
             <div className="mb-5 rounded-2xl border bg-card shadow-xs">
               <button type="button" onClick={() => setCardOpen(!cardOpen)} className="flex w-full items-center gap-2 px-4 py-2 text-left text-xs font-medium text-muted-foreground">
@@ -163,8 +164,25 @@ function Notes({ wb }: { wb: WbState }) {
   )
 }
 
-// The item's desk conversation, newest at the bottom, with the card above it.
-function ItemThread({ thread, state, now, top }: { thread: Thread | undefined; state: State; now: number; top: ReactNode }) {
+// Every desk conversation an item has had, oldest first: past FRESH_AT tokens the workbench starts a new one
+// ("part 2") for the item's next turn, and the page shows them all as one stream (the earlier parts were hidden,
+// so a step's finished summary vanished once its log entry turn opened part 2). A part is a conversation tagged with
+// this month and one of the item's steps; the workbench's current conversation for the item is always the last.
+function itemParts(fam: WbFamily | undefined, month: string, current: Thread | undefined, threads: Thread[], state: State): Thread[] {
+  if (!fam) return current ? [current] : []
+  const ids = new Set([fam.root, ...fam.steps.map((s) => s.id)])
+  const earlier = threads.filter((t) => {
+    const m = state.meta?.[t.id]?.workbench
+    return t.id !== current?.id && !!m && m.month === month && ids.has(m.item)
+  }).sort((a, b) => String(a.first.at).localeCompare(String(b.first.at)))
+  return current ? [...earlier, current] : earlier
+}
+
+// The item's desk conversations (all its parts), newest at the bottom, with the card above it.
+function ItemThread({ parts, state, now, top }: { parts: Thread[]; state: State; now: number; top: ReactNode }) {
+  // One list across the parts (each message keeps its own part's conversation), loaded and paged as one.
+  const thread = parts.length > 1 ? { ...parts[parts.length - 1], items: parts.flatMap((p) => p.items) } : parts[0]
+  const partOf = new Map(parts.flatMap((p, n) => p.items.map((r) => [r.id, { t: p, n }] as const)))
   // Opened while a turn works: follow it at the bottom. Otherwise start at the top, with the card in view.
   const { scrollRef, stick, onScroll } = useFollowBottom(!!thread?.items.some((r) => r.status === "running"))
   const [count, setCount] = useState(12)
@@ -185,10 +203,25 @@ function ItemThread({ thread, state, now, top }: { thread: Thread | undefined; s
         )}
         {thread && (
           <WorkdirContext.Provider value={state.projects.find((p) => p.id === thread.project)?.path || state.workdir}>
-            {items.map((r, i) => (
-              <MessageItem key={r.id} t={thread} r={r} d={details[r.id]} now={now} timeoutSeconds={state.timeoutSeconds} codex={state.codex}
-                slots={state.maxParallel} index={startAt + i} latest={startAt + i === thread.items.length - 1} />
-            ))}
+            {items.map((r, i) => {
+              const part = partOf.get(r.id) || { t: thread, n: 0 }
+              const starts = part.n > 0 && (i === 0 || partOf.get(items[i - 1].id)?.n !== part.n)
+              return (
+                <Fragment key={r.id}>
+                  {starts && (
+                    <div role="separator" className="my-5 flex items-center gap-3 text-xs text-muted-foreground">
+                      <span className="h-px flex-1 bg-border" />
+                      <span className="max-w-[80%] text-center" title="The conversation before this got past 150k tokens, so the workbench started a fresh one; it began with the item's rules and brief again">
+                        Part {part.n + 1}: a fresh conversation from here (the one above got long)
+                      </span>
+                      <span className="h-px flex-1 bg-border" />
+                    </div>
+                  )}
+                  <MessageItem t={part.t} r={r} d={details[r.id]} now={now} timeoutSeconds={state.timeoutSeconds} codex={state.codex}
+                    slots={state.maxParallel} index={startAt + i} latest={startAt + i === thread.items.length - 1} />
+                </Fragment>
+              )
+            })}
           </WorkdirContext.Provider>
         )}
       </div>
