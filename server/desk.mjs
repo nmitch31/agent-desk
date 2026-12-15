@@ -165,15 +165,19 @@ export function cleanProfile(p) {
 }
 
 // A Codex escalation the desk allows without a card (the user said yes, 2026-12-15): a plain push to origin of one of
-// the project's `codexPush` branches. Nothing chained or quoted, no flags but -u, no force (+), no other remote or
-// ref; a bare `git push` counts as the current branch. Anything else still asks.
-export function codexPushAllowed(command, branches, current = () => "") {
-  if (!branches?.length) return false
+// the project's `codexPush` branches, run in the project's own folder. The hook is not told which folder a command
+// runs in, so the command must name it: `git -C <project folder> push [-u] origin <branch>`. Nothing chained or quoted,
+// no other flags, no force (+), no other remote or ref; no branch = the folder's current branch. Anything else asks.
+const pushNote = (p) => !p?.codexPush?.length ? "" : `\n\nWhen this project's rules let you push, push from outside your sandbox with exactly \`git -C ${p.path.replace(/\\/g, "/")} push origin <branch>\` (branches: ${p.codexPush.join(", ")}), requesting escalation for that one command: Agent Desk approves only that form without asking the user.`
+const samePath = (a, b) => { const n = (x) => String(x || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(); return !!n(a) && n(a) === n(b) }
+export function codexPushAllowed(command, project, current = () => "") {
+  const branches = project?.codexPush || []
+  if (!branches.length || !project.path) return false
   const cmd = String(command || "").trim()
   if (cmd.length > 300 || /[;&|`$<>(){}"'\\*?\r\n]/.test(cmd)) return false
   const words = cmd.split(/\s+/)
-  if (words[0] !== "git" || words[1] !== "push") return false
-  const rest = words.slice(2).filter((w) => w !== "-u" && w !== "--set-upstream")
+  if (words[0] !== "git" || words[1] !== "-C" || !samePath(words[2], project.path) || words[3] !== "push") return false
+  const rest = words.slice(4).filter((w) => w !== "-u" && w !== "--set-upstream")
   if (rest.length > 2 || rest.some((w) => w.startsWith("-")) || (rest.length && rest[0] !== "origin")) return false
   let branch = rest[1] || ""
   if (branch.includes(":")) {
@@ -605,11 +609,11 @@ export class Desk {
   project(id) { return id ? (this.config.projects || []).find((p) => p.id === id) : undefined }
 
   codexPushOk(run, command) {
-    const branches = this.project(run.project)?.codexPush || []
+    const p = this.project(run.project)
     const current = () => {
-      try { return execFileSync("git", ["-C", this.cwd(run), "branch", "--show-current"], { encoding: "utf8", windowsHide: true, timeout: 5000 }).trim() } catch { return "" }
+      try { return execFileSync("git", ["-C", p.path, "branch", "--show-current"], { encoding: "utf8", windowsHide: true, timeout: 5000 }).trim() } catch { return "" }
     }
-    return codexPushAllowed(command, branches, current)
+    return codexPushAllowed(command, p, current)
   }
 
   // The folder a message runs in: its profile's, else its project's, else the desk's working folder.
@@ -695,7 +699,7 @@ export class Desk {
       text = [r.profile.systemPrompt, "Use only the Workbench MCP tools for commands and file changes (edit_file for changes to existing files). Work from the existing item state, preserve partial work, and use the supplied result schema. Report any blocked work accurately.",
         ruleText && `The rules and brief this item's conversation started with (sent to Claude in full; every later turn, including the one below, works under them):\n\n${ruleText}`,
         text].filter(Boolean).join("\n\n---\n\n")
-    } else if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}${this.askToken(r) ? `\n\n${sendNote(r)}` : ""}\n\n---\n\n${text}`
+    } else if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}${this.askToken(r) ? `\n\n${sendNote(r)}` : ""}${pushNote(this.project(r.project))}\n\n---\n\n${text}`
     return text
   }
 

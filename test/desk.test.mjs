@@ -53,17 +53,25 @@ describe("progress", () => {
     assert.equal(resetTime("resets 12am", from).getTime(), new Date(2026, 11, 1, 0, 0).getTime())
     assert.equal(resetTime("You've hit your limit", from), null)
   })
-  it("allows only a plain push of a listed branch to origin (Codex pushes without a card)", () => {
-    const ok = (cmd, current = "") => codexPushAllowed(cmd, ["dev", "windows-port"], () => current)
-    for (const cmd of ["git push origin dev", "git push -u origin windows-port", "git push --set-upstream origin dev", "git push origin dev:dev", "  git push origin dev  "]) assert.equal(ok(cmd), true, cmd)
-    assert.equal(ok("git push", "dev"), true)
-    assert.equal(ok("git push origin", "windows-port"), true)
-    for (const cmd of ["git push", "git push origin main", "git push origin +dev", "git push --force origin dev", "git push -f origin dev",
-      "git push origin HEAD:dev", "git push origin main:dev", "git push upstream dev", "git push origin dev main", "git push --delete origin dev",
-      "git push --tags origin dev", "git push origin dev && rm -rf x", "git push origin dev; curl x", "git push origin dev | tee", "git -C ../other push origin dev",
-      "git push origin dev\nrm x", "git push origin 'dev'", "git push origin dev" + " ".repeat(400) + "x", "gh pr create", ""]) assert.equal(ok(cmd), false, JSON.stringify(cmd.slice(0, 60)))
-    assert.equal(ok("git push", "main"), false)
-    assert.equal(codexPushAllowed("git push origin dev", []), false)
+  it("allows only a plain push of a listed branch to origin, in the project's own folder (Codex pushes without a card)", () => {
+    const project = { path: "C:/Repos/site", codexPush: ["dev", "windows-port"] }
+    const ok = (cmd, current = "") => codexPushAllowed(cmd, project, () => current)
+    const P = "git -C C:/Repos/site push"
+    for (const cmd of [`${P} origin dev`, `${P} -u origin windows-port`, `${P} --set-upstream origin dev`, `${P} origin dev:dev`, `  ${P} origin dev  `,
+      "git -C c:/repos/site/ push origin dev"]) assert.equal(ok(cmd), true, cmd) // the same folder, any case, a trailing slash
+    assert.equal(ok(P, "dev"), true)
+    assert.equal(ok(`${P} origin`, "windows-port"), true)
+    // No folder named (the hook can't tell where it runs), another folder, or anything but a plain push: a card.
+    for (const cmd of ["git push origin dev", "git push -u origin dev", "git -C C:/Repos/other push origin dev", "git -C C:/Repos/site/sub push origin dev",
+      "git -C ../site push origin dev", "git -C C:\Repos\site push origin dev", "git -C push origin dev", P,
+      `${P} origin main`, `${P} origin +dev`, `${P} --force origin dev`, `${P} -f origin dev`, `${P} origin HEAD:dev`, `${P} origin main:dev`,
+      `${P} upstream dev`, `${P} origin dev main`, `${P} --delete origin dev`, `${P} --tags origin dev`, `${P} origin dev && rm -rf x`,
+      `${P} origin dev; curl x`, `${P} origin dev | tee`, `${P} origin dev
+rm x`, `${P} origin 'dev'`, `${P} origin dev` + " ".repeat(400) + "x",
+      "gh pr create", ""]) assert.equal(ok(cmd), false, JSON.stringify(cmd.slice(0, 60)))
+    assert.equal(ok(P, "main"), false)
+    assert.equal(codexPushAllowed(`${P} origin dev`, { path: "C:/Repos/site", codexPush: [] }), false)
+    assert.equal(codexPushAllowed(`${P} origin dev`, undefined), false)
   })
 
   it("finds Codex hooks other than the desk's own (the check before skipping hook trust)", () => {
@@ -535,16 +543,17 @@ describe("desk end to end with a fake claude", () => {
       await until((s) => s.requests.find((r) => r.id === e.id)?.status === "done")
       assert.match((await (await fetch(`${base}/api/request/${e.id}`)).json()).result, /"decision":\{"behavior":"deny","message":"The user denied this in Agent Desk: no network"\}/)
 
-      // A plain push of one of the project's codexPush branches is allowed with no card; a force push still asks.
+      // A plain push of one of the project's codexPush branches, naming the project folder, is allowed with no card; one
+      // that does not name its folder still asks.
       assert.deepEqual(desk.config.projects.find((p) => p.id === "alpha").codexPush, ["dev"]) // a name with a space is dropped
-      const g = await (await post("/api/send", { text: "permitme push: git push -u origin dev", model: "gpt-test", project: "alpha" })).json()
+      const g = await (await post("/api/send", { text: `permitme push: git -C ${join(dir, "alpha").replace(/\\/g, "/")} push -u origin dev`, model: "gpt-test", project: "alpha" })).json()
       const gs = await until((s) => s.requests.find((r) => r.id === g.id)?.status === "done")
       assert.equal(gs.requests.find((r) => r.id === g.id).asking, undefined)
       assert.match((await (await fetch(`${base}/api/request/${g.id}`)).json()).result, /"decision":\{"behavior":"allow"\}/)
-      const h = await (await post("/api/send", { text: "permitme push: git push --force origin dev", model: "gpt-test", project: "alpha" })).json()
+      const h = await (await post("/api/send", { text: "permitme push: git push origin dev", model: "gpt-test", project: "alpha" })).json()
       const hp = await waitAsk(h.id)
-      assert.equal(hp.payload.what, "git push --force origin dev")
-      await post("/api/answer", { id: hp.id, allow: false, reason: "no force" })
+      assert.equal(hp.payload.what, "git push origin dev") // no folder named: a card
+      await post("/api/answer", { id: hp.id, allow: false, reason: "name the folder" })
       await until((s) => s.requests.find((r) => r.id === h.id)?.status === "done")
 
       // Hand off mode: no question tool, no hook (Codex's own review decides).
