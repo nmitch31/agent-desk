@@ -2,7 +2,7 @@
 // an OpenAI model. A conversation keeps one session per provider (Claude: --session-id, then --resume; Codex: its own
 // thread id, then `exec resume`), so the agent remembers the thread. Switching provider mid-conversation hands the
 // new one the messages it has not seen. Conversations answer one message at a time; up to maxParallel run at once.
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -162,6 +162,27 @@ export function cleanProfile(p) {
       timeoutMinutes: Number(p.timeoutMinutes) > 0 ? Math.min(Number(p.timeoutMinutes), 24 * 60) : undefined,
     },
   }
+}
+
+// A Codex escalation the desk allows without a card (the user said yes, 2026-12-15): a plain push to origin of one of
+// the project's `codexPush` branches. Nothing chained or quoted, no flags but -u, no force (+), no other remote or
+// ref; a bare `git push` counts as the current branch. Anything else still asks.
+export function codexPushAllowed(command, branches, current = () => "") {
+  if (!branches?.length) return false
+  const cmd = String(command || "").trim()
+  if (cmd.length > 300 || /[;&|`$<>(){}"'\\*?\r\n]/.test(cmd)) return false
+  const words = cmd.split(/\s+/)
+  if (words[0] !== "git" || words[1] !== "push") return false
+  const rest = words.slice(2).filter((w) => w !== "-u" && w !== "--set-upstream")
+  if (rest.length > 2 || rest.some((w) => w.startsWith("-")) || (rest.length && rest[0] !== "origin")) return false
+  let branch = rest[1] || ""
+  if (branch.includes(":")) {
+    const [from, to] = branch.split(":")
+    if (from !== to) return false
+    branch = to
+  }
+  if (!branch) branch = current()
+  return !!branch && branches.includes(branch)
 }
 
 // A structured answer as readable Markdown: its summary, then each item (id, title, decision, what, why, the commit),
@@ -582,6 +603,14 @@ export class Desk {
 
   // Start the oldest queued messages while slots are free, one per conversation.
   project(id) { return id ? (this.config.projects || []).find((p) => p.id === id) : undefined }
+
+  codexPushOk(run, command) {
+    const branches = this.project(run.project)?.codexPush || []
+    const current = () => {
+      try { return execFileSync("git", ["-C", this.cwd(run), "branch", "--show-current"], { encoding: "utf8", windowsHide: true, timeout: 5000 }).trim() } catch { return "" }
+    }
+    return codexPushAllowed(command, branches, current)
+  }
 
   // The folder a message runs in: its profile's, else its project's, else the desk's working folder.
   cwd(r) { return r.profile?.cwd || r.cwd || this.project(r.project)?.path || this.config.workdir }
@@ -1107,6 +1136,12 @@ export class Desk {
     const id = randomBytes(6).toString("hex")
     const a = { id, request, kind, payload: clean, at: now(), done: false, answer: null, waiters: [] }
     this.asks.set(id, a)
+    // Codex pushing a branch its project lets it push without asking: allowed at once (the full command, not the
+    // shortened one shown on cards).
+    if (kind === "permission" && this.providerOf(run) === "openai" && clean.tool === "Bash" && this.codexPushOk(run, payload?.input?.command)) {
+      this.settleAsk(a, { behavior: "allow" })
+      return { ok: true, id }
+    }
     if (kind === "send" && away) {
       const out = this.deliver(a, false, true)
       this.settleAsk(a, out.ok ? out.answer : { sent: false, message: out.message })

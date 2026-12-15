@@ -49,7 +49,9 @@ function askViaHook() {
   const child = spawn(command, { shell: true, stdio: ["pipe", "pipe", "inherit"] })
   let said = ""
   child.stdout.on("data", (b) => { said += b })
-  child.stdin.end(JSON.stringify({ hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "curl -s https://example.com", description: "Fetch example.com outside the sandbox?" } }))
+  // "permitme push: <command>" asks for that command (a push); otherwise a curl.
+  const asked = /push: ([^\n]+)/.exec(prompt)?.[1] || "curl -s https://example.com"
+  child.stdin.end(JSON.stringify({ hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: asked, description: "Fetch example.com outside the sandbox?" } }))
   return new Promise((resolve) => child.on("close", () => resolve(`hook said: ${said.trim()} (trust skipped: ${args.includes("--dangerously-bypass-hook-trust")})`)))
 }
 

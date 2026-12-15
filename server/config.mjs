@@ -87,7 +87,8 @@ export function loadConfig(env = process.env) {
 // Projects: the folders conversations can belong to (projects.json, or DESK_PROJECTS; see projects.example.json).
 // Each one's runs start in its own folder, so its CLAUDE.md and .claude/settings.json apply; `read` names files the
 // agent reads before it changes anything; `maxRunning` (default 1) is how many of its conversations may run at once,
-// so two runs never edit the same repo together; `addDirs` are extra folders its Claude runs may use.
+// so two runs never edit the same repo together; `addDirs` are extra folders its Claude runs may use; `codexPush` lists
+// the branches a Careful-mode Codex run may push to without an Allow card.
 // The standard starter for a project: connect, read its memory, and bring the local copy up to date.
 export const startText = (p) => p.start || `Connect to the ${p.name} project and read the memory files. Pull from origin so local is up to date.`
 
@@ -118,6 +119,8 @@ export function loadProjects(file) {
       start: p.start ? String(p.start).trim().slice(0, 4000) : "",
       // What End session (and /end) sends in this project's conversations; empty = the standard closer (endText).
       end: p.end ? String(p.end).trim().slice(0, 4000) : "",
+      // Branches Codex may push to without a card, for repos whose own rules say "push without asking" (codexPushAllowed).
+      codexPush: (Array.isArray(p.codexPush) ? p.codexPush : []).map(String).filter((b) => /^[\w][\w./-]{0,100}$/.test(b)),
     }
   })
 }

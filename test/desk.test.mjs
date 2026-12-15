@@ -6,7 +6,7 @@ import { after, before, describe, it } from "node:test"
 
 import { otherCodexHooks } from "../server/codex-hooks.mjs"
 import { END_TEXT, endText, loadConfig, loadProjects, startText } from "../server/config.mjs"
-import { resetTime, structuredText } from "../server/desk.mjs"
+import { codexPushAllowed, resetTime, structuredText } from "../server/desk.mjs"
 import { createDesk } from "../server/index.mjs"
 import { openLink, plan, resolveLink } from "../server/open.mjs"
 import { addPermissions, confirmKind } from "../server/permissions.mjs"
@@ -53,6 +53,19 @@ describe("progress", () => {
     assert.equal(resetTime("resets 12am", from).getTime(), new Date(2026, 11, 1, 0, 0).getTime())
     assert.equal(resetTime("You've hit your limit", from), null)
   })
+  it("allows only a plain push of a listed branch to origin (Codex pushes without a card)", () => {
+    const ok = (cmd, current = "") => codexPushAllowed(cmd, ["dev", "windows-port"], () => current)
+    for (const cmd of ["git push origin dev", "git push -u origin windows-port", "git push --set-upstream origin dev", "git push origin dev:dev", "  git push origin dev  "]) assert.equal(ok(cmd), true, cmd)
+    assert.equal(ok("git push", "dev"), true)
+    assert.equal(ok("git push origin", "windows-port"), true)
+    for (const cmd of ["git push", "git push origin main", "git push origin +dev", "git push --force origin dev", "git push -f origin dev",
+      "git push origin HEAD:dev", "git push origin main:dev", "git push upstream dev", "git push origin dev main", "git push --delete origin dev",
+      "git push --tags origin dev", "git push origin dev && rm -rf x", "git push origin dev; curl x", "git push origin dev | tee", "git -C ../other push origin dev",
+      "git push origin dev\nrm x", "git push origin 'dev'", "git push origin dev" + " ".repeat(400) + "x", "gh pr create", ""]) assert.equal(ok(cmd), false, JSON.stringify(cmd.slice(0, 60)))
+    assert.equal(ok("git push", "main"), false)
+    assert.equal(codexPushAllowed("git push origin dev", []), false)
+  })
+
   it("finds Codex hooks other than the desk's own (the check before skipping hook trust)", () => {
     const root = mkdtempSync(join(tmpdir(), "hooks-"))
     try {
@@ -107,7 +120,7 @@ describe("desk end to end with a fake claude", () => {
     process.env.CODEX_HOME = join(dir, "codex-home") // the fake codex writes its session files here
     mkdirSync(join(dir, "alpha"))
     writeFileSync(join(dir, "projects.json"), JSON.stringify([
-      { id: "alpha", name: "Alpha", path: join(dir, "alpha"), read: [join(dir, "alpha", "NOTES.md")] },
+      { id: "alpha", name: "Alpha", path: join(dir, "alpha"), read: [join(dir, "alpha", "NOTES.md")], codexPush: ["dev", "bad branch"] },
       { id: "ghost", name: "Ghost", path: join(dir, "not-there") },
     ]))
     const config = loadConfig({ DESK_DATA: dir, DESK_CLAUDE: FAKE, DESK_WORKDIR: dir, DESK_MAX_PARALLEL: "2", DESK_PORT: "1",
@@ -521,6 +534,18 @@ describe("desk end to end with a fake claude", () => {
       await post("/api/answer", { id: ep.id, allow: false, reason: "no network" })
       await until((s) => s.requests.find((r) => r.id === e.id)?.status === "done")
       assert.match((await (await fetch(`${base}/api/request/${e.id}`)).json()).result, /"decision":\{"behavior":"deny","message":"The user denied this in Agent Desk: no network"\}/)
+
+      // A plain push of one of the project's codexPush branches is allowed with no card; a force push still asks.
+      assert.deepEqual(desk.config.projects.find((p) => p.id === "alpha").codexPush, ["dev"]) // a name with a space is dropped
+      const g = await (await post("/api/send", { text: "permitme push: git push -u origin dev", model: "gpt-test", project: "alpha" })).json()
+      const gs = await until((s) => s.requests.find((r) => r.id === g.id)?.status === "done")
+      assert.equal(gs.requests.find((r) => r.id === g.id).asking, undefined)
+      assert.match((await (await fetch(`${base}/api/request/${g.id}`)).json()).result, /"decision":\{"behavior":"allow"\}/)
+      const h = await (await post("/api/send", { text: "permitme push: git push --force origin dev", model: "gpt-test", project: "alpha" })).json()
+      const hp = await waitAsk(h.id)
+      assert.equal(hp.payload.what, "git push --force origin dev")
+      await post("/api/answer", { id: hp.id, allow: false, reason: "no force" })
+      await until((s) => s.requests.find((r) => r.id === h.id)?.status === "done")
 
       // Hand off mode: no question tool, no hook (Codex's own review decides).
       await post("/api/style", { style: "handoff" })
