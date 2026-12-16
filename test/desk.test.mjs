@@ -213,11 +213,11 @@ describe("desk end to end with a fake claude", () => {
     let s = await until((s) => s.requests.find((r) => r.id === a.id)?.lastStep?.tool === "Bash")
     assert.equal(s.requests.find((r) => r.id === b.id).status, "queued")
     assert.equal(s.requests.find((r) => r.id === a.id).lastStep.tool, "Bash")
-    assert.equal(s.timeoutSeconds, 0)
-    assert.equal(desk.jobs.get(a.id).timer, undefined)
-    assert.equal(s.requests.find((r) => r.id === a.id).timeoutSeconds, 0)
+    assert.equal(s.timeoutSeconds, 3600)
+    assert.ok(desk.jobs.get(a.id).timer)
+    assert.equal(s.requests.find((r) => r.id === a.id).timeoutSeconds, 3600)
     assert.equal(desk.limitSeconds({ profile: { timeoutMinutes: 5 } }), 300)
-    assert.ok(desk.toolSeconds({}) > 3600)
+    assert.equal(desk.toolSeconds({}), 3600)
     assert.equal((await (await post("/api/stop", { id: a.id })).json()).ok, true)
     s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "stopped"
       && s.requests.find((r) => r.id === b.id)?.status === "done")
@@ -601,6 +601,18 @@ describe("desk end to end with a fake claude", () => {
     await post("/api/answer", { id: q.id, answers: [{ picked: ["Red"], other: "" }] })
     await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
     assert.match((await info(b.id)).raw.result, /ask_user said: The user answered in Agent Desk:\n\nQ: Red or blue\?\nA: Red/)
+  })
+
+  it("keeps a Hand off run untimed after switching back to Careful", async () => {
+    await post("/api/style", { style: "handoff" })
+    const a = await (await post("/api/send", { text: "sleep please", model: "sonnet" })).json()
+    await post("/api/style", { style: "careful" })
+    const s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "running")
+    assert.equal(s.requests.find((r) => r.id === a.id).timeoutSeconds, 0)
+    assert.equal(desk.jobs.get(a.id).timer, undefined)
+    assert.ok(desk.toolSeconds({ style: "handoff" }) > 3600)
+    await post("/api/stop", { id: a.id })
+    await until((s) => s.requests.find((r) => r.id === a.id)?.status === "stopped")
   })
 
   it("switches between With me and Hand off: the mode is saved, kept per message, and hand-off runs never wait", async () => {

@@ -64,7 +64,7 @@ export function loadConfig(env = process.env) {
     claudeHome: tilde(env.DESK_CLAUDE_HOME || join(homedir(), ".claude")),
     permissionConfirm: env.DESK_PERMISSION_CONFIRM === "none" ? "none" : "dialog",
     maxParallel: int("DESK_MAX_PARALLEL", 3),
-    timeoutSeconds: int("DESK_TIMEOUT_MIN", 0) * 60,
+    timeoutSeconds: int("DESK_TIMEOUT_MIN", 60) * 60,
     permissionMode: env.DESK_PERMISSION_MODE || "acceptEdits",
     defaultModel: env.DESK_MODEL || "sonnet",
     effort: env.DESK_EFFORT || "",

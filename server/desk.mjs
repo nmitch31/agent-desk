@@ -884,7 +884,10 @@ export class Desk {
   // CLI tools and permission hooks need a positive wait even when the run has no deadline.
   toolSeconds(r) { return this.limitSeconds(r) || 24 * 60 * 60 }
 
-  limitSeconds(r) { return r.profile?.timeoutMinutes ? r.profile.timeoutMinutes * 60 : this.config.timeoutSeconds }
+  limitSeconds(r) {
+    if (r.profile?.timeoutMinutes) return r.profile.timeoutMinutes * 60
+    return r.style === "handoff" ? 0 : this.config.timeoutSeconds
+  }
 
   finish(id, code, startError) {
     const job = this.jobs.get(id)

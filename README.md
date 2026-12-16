@@ -132,7 +132,7 @@ The ones that matter most:
 | `DESK_OPENAI_MODELS` | the Codex CLI's own list | OpenAI models to offer, as `id=Label, id2=Label2`; `off` hides them. They appear only when `codex` is installed |
 | `DESK_PERMISSION_CONFIRM` | `dialog` | `none` lets Add permission write without the on-screen dialog (see Permissions) |
 | `DESK_MAX_PARALLEL` | `3` | Runs at once |
-| `DESK_TIMEOUT_MIN` | `0` | No run deadline by default. Set a positive number of minutes to stop runs automatically. |
+| `DESK_TIMEOUT_MIN` | `60` | Run limit in minutes for Careful mode and profiles without their own timeout. Hand off runs have no deadline. |
 | `DESK_EXTRA_ARGS` | none | Extra `claude` flags for every run, such as `--chrome` or `--add-dir ~/notes` |
 | `DESK_SYSTEM_PROMPT_FILE` | built in | Replace the instructions appended to Claude Code's system prompt |
 
