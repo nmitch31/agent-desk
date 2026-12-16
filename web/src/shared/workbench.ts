@@ -23,7 +23,7 @@ export interface WbCurrent {
   id: string; root: string; source: string; title: string; decision: string
   what?: string; why?: string; back_check?: string; check?: string; check_later?: WbLater[]; risk?: string; effect?: string; draft?: string; technical?: string
   discussion?: string | null; waiting: boolean; paused: WbPaused | null; plan_updated?: number | null; part: string; skipped: boolean
-  actionable: boolean; needs_plan?: boolean; status: string; built: WbBuilt | null; row: { row: number; title: string; shared: string[] } | null
+  actionable: boolean; needs_plan?: boolean; planning?: boolean; status: string; built: WbBuilt | null; row: { row: number; title: string; shared: string[] } | null
   steps_of: { id: string; title: string; status: string }[]
 }
 export interface WbWaiting {
@@ -33,7 +33,7 @@ export interface WbWaiting {
 }
 export interface WbLog { id: string; skipped: boolean; title: string; outcome: string; tested?: string | null; later: boolean; note: string }
 export interface WbState {
-  month: string; summary: string; total: number; current: WbCurrent | null; waiting: WbWaiting[]; discussing: string[]
+  month: string; summary: string; total: number; current: WbCurrent | null; waiting: WbWaiting[]; discussing: string[]; planning?: string[] /* steps whose plan the workbench started by itself */
   busy: string | null; error: string | null; finished: boolean; log: WbLog[]; index: WbIndex[]
   notice?: string | null; error_note?: string | null; pause_note?: string | null; stale?: boolean; desk_error?: string | null
   threads: Record<string, string> // item root -> its desk conversation

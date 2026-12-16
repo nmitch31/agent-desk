@@ -128,7 +128,7 @@ export function WorkbenchItem({ wb, root, thread, threads, state, now, onBack }:
               {cardOpen && <div className="px-4 pb-4">{card}</div>}
             </div>
           } />
-        <ItemComposer root={root} step={step} waiting={!!(cur?.waiting && waiting)} visual={!!waiting?.visual} busy={!!wb.busy} thread={thread} discussing={wb.discussing.includes(step)} />
+        <ItemComposer root={root} step={step} waiting={!!(cur?.waiting && waiting)} visual={!!waiting?.visual} busy={!!wb.busy} thread={thread} discussing={wb.discussing.includes(step)} planning={!!wb.planning?.includes(step)} />
       </div>
     </section>
   )
@@ -230,8 +230,8 @@ function ItemThread({ parts, state, now, top }: { parts: Thread[]; state: State;
 }
 
 // Discuss (no changes), Adjust (a fix commit on a change waiting for your check), or, while a turn works, add to it.
-function ItemComposer({ root, step, waiting, visual, busy, thread, discussing }: {
-  root: string; step: string; waiting: boolean; visual: boolean; busy: boolean; thread: Thread | undefined; discussing: boolean
+function ItemComposer({ root, step, waiting, visual, busy, thread, discussing, planning }: {
+  root: string; step: string; waiting: boolean; visual: boolean; busy: boolean; thread: Thread | undefined; discussing: boolean; planning: boolean
 }) {
   const key = `desk-wb-draft:${root}`
   const [text, setTextState] = useState(() => { try { return localStorage.getItem(key) || "" } catch { return "" } })
@@ -301,7 +301,7 @@ function ItemComposer({ root, step, waiting, visual, busy, thread, discussing }:
           title="Attach screenshots (or paste or drop them into the box)" onClick={() => fileRef.current?.click()}>
           <ImagePlus className="size-3.5" /> Image
         </Button>
-        {discussing && !working && <span className="text-xs text-muted-foreground">A discussion turn is queued for this step.</span>}
+        {discussing && !working && <span className="text-xs text-muted-foreground">{planning ? "A plan is being made for this step." : "A discussion turn is queued for this step."}</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {working ? (
             <Button type="submit" disabled={!text.trim() || sending} className="rounded-full px-4">Send now</Button>
@@ -419,7 +419,7 @@ function ItemCard({ i, wb }: { i: WbCurrent; wb: WbState }) {
   return (
     <div>
       <Tags>
-        <Badge12 tone={code || i.needs_plan ? "sky" : other ? "neutral" : "violet"}>{code ? "Website change" : i.needs_plan ? "Needs a plan" : other ? "No agent work" : "Recommendation"}</Badge12>
+        <Badge12 tone={code || i.needs_plan ? "sky" : other ? "neutral" : "violet"}>{code ? "Website change" : i.needs_plan ? (i.planning ? "Planning…" : "Needs a plan") : other ? "No agent work" : "Recommendation"}</Badge12>
         <span className="font-mono text-xs">{i.id}</span>
         <Badge12 tone="neutral">{SOURCE[i.source] || "Item"}</Badge12>
         {i.part && <Badge12 tone="neutral">{i.part}</Badge12>}
@@ -450,7 +450,8 @@ function ItemCard({ i, wb }: { i: WbCurrent; wb: WbState }) {
             {!i.skipped && <Btn onClick={() => void wbChoose(i.id, "skip")}>Skip</Btn>}
           </div>
           <p className="mt-1.5 text-xs text-muted-foreground">
-            {i.needs_plan ? <><b>Discuss this step below to plan it</b>; Implement appears once the plan is a website change.</>
+            {i.needs_plan ? (i.planning ? <><b>A plan is being made for this step</b> (started automatically, in the conversation below); Implement appears once the plan is a website change.</>
+              : <><b>No plan yet</b>: the workbench plans it by itself when you open it or approve the step before it, or tell the agent in Discuss below what this step should do. Implement appears once the plan is a website change.</>)
               : code ? "Implement makes the change on dev, in the conversation below (you can add to it while it works); you then approve it here."
               : "Click “Implemented successfully” once you've done it: it's marked Done in your Priorities tab."} Skip = not right now: it stays in your list.{!i.needs_plan && " To change the plan first, discuss it in the box below."}
           </p>
