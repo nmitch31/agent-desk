@@ -23,7 +23,7 @@ export interface WbCurrent {
   id: string; root: string; source: string; title: string; decision: string
   what?: string; why?: string; back_check?: string; check?: string; check_later?: WbLater[]; risk?: string; effect?: string; draft?: string; technical?: string
   discussion?: string | null; waiting: boolean; paused: WbPaused | null; plan_updated?: number | null; part: string; skipped: boolean
-  actionable: boolean; status: string; built: WbBuilt | null; row: { row: number; title: string; shared: string[] } | null
+  actionable: boolean; needs_plan?: boolean; status: string; built: WbBuilt | null; row: { row: number; title: string; shared: string[] } | null
   steps_of: { id: string; title: string; status: string }[]
 }
 export interface WbWaiting {

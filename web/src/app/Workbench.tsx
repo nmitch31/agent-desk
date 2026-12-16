@@ -419,7 +419,7 @@ function ItemCard({ i, wb }: { i: WbCurrent; wb: WbState }) {
   return (
     <div>
       <Tags>
-        <Badge12 tone={code ? "sky" : other ? "neutral" : "violet"}>{code ? "Website change" : other ? "No agent work" : "Recommendation"}</Badge12>
+        <Badge12 tone={code || i.needs_plan ? "sky" : other ? "neutral" : "violet"}>{code ? "Website change" : i.needs_plan ? "Needs a plan" : other ? "No agent work" : "Recommendation"}</Badge12>
         <span className="font-mono text-xs">{i.id}</span>
         <Badge12 tone="neutral">{SOURCE[i.source] || "Item"}</Badge12>
         {i.part && <Badge12 tone="neutral">{i.part}</Badge12>}
@@ -443,13 +443,16 @@ function ItemCard({ i, wb }: { i: WbCurrent; wb: WbState }) {
       <StatusPicker i={i} busy={busy} />
       {!busy && i.actionable && !i.paused && (
         <>
+          {/* A step that still needs a plan (the workbench's needs_plan): no "Implemented successfully", which would mark
+              it Done before anything was planned or built; Discuss comes first (2026-12-15, P16c). */}
           <div className="mt-4 flex flex-wrap gap-2">
-            <Btn tone="go" onClick={() => void wbChoose(i.id, code ? "go" : "done")}>{code ? "Implement" : "Implemented successfully"}</Btn>
+            {!i.needs_plan && <Btn tone="go" onClick={() => void wbChoose(i.id, code ? "go" : "done")}>{code ? "Implement" : "Implemented successfully"}</Btn>}
             {!i.skipped && <Btn onClick={() => void wbChoose(i.id, "skip")}>Skip</Btn>}
           </div>
           <p className="mt-1.5 text-xs text-muted-foreground">
-            {code ? "Implement makes the change on dev, in the conversation below (you can add to it while it works); you then approve it here."
-              : "Click “Implemented successfully” once you've done it: it's marked Done in your Priorities tab."} Skip = not right now: it stays in your list. To change the plan first, discuss it in the box below.
+            {i.needs_plan ? <><b>Discuss this step below to plan it</b>; Implement appears once the plan is a website change.</>
+              : code ? "Implement makes the change on dev, in the conversation below (you can add to it while it works); you then approve it here."
+              : "Click “Implemented successfully” once you've done it: it's marked Done in your Priorities tab."} Skip = not right now: it stays in your list.{!i.needs_plan && " To change the plan first, discuss it in the box below."}
           </p>
         </>
       )}
