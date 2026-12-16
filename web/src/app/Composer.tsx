@@ -15,12 +15,18 @@ import Textarea14 from "./ui/textarea-14"
 import Tooltip8 from "./ui/tooltip-8"
 
 // Careful mode: it checks in when a decision is yours (question cards, live permission prompts). Hand off mode: it carries on without
-// waiting and lists what needs you, for when you are away. Saved on the server, so the phone and the computer share it.
-function ModeSwitch({ state }: { state: State }) {
+// waiting and lists what needs you, for when you are away. Each conversation has its own (saved on the server, so the phone and
+// the computer share it); a new one starts in Careful mode, and one another conversation opens takes that conversation's mode.
+function ModeSwitch({ t, newStyle, setNewStyle }: { t: Thread | null; newStyle: "careful" | "handoff"; setNewStyle: (v: "careful" | "handoff") => void }) {
   const [pending, setPending] = useState<"careful" | "handoff" | null>(null)
-  const mode = pending ?? state.style ?? "careful"
-  useEffect(() => { setPending(null) }, [state.style])
-  const pick = (m: "careful" | "handoff") => { if (m !== mode) { setPending(m); void saveStyle(m) } }
+  const mode = t ? pending ?? t.style : newStyle
+  useEffect(() => { setPending(null) }, [t?.id, t?.style])
+  const pick = (m: "careful" | "handoff") => {
+    if (m === mode) return
+    if (!t) { setNewStyle(m); return }
+    setPending(m)
+    void saveStyle(m, t.id).then((res) => { if (!res?.ok) setPending(null) })
+  }
   const opt = (m: "careful" | "handoff", label: string, title: string) => (
     <button type="button" role="radio" aria-checked={mode === m} title={title} onClick={() => pick(m)}
       className={cn("rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
@@ -30,8 +36,8 @@ function ModeSwitch({ state }: { state: State }) {
   )
   return (
     <div role="radiogroup" aria-label="How it works with you" className="inline-flex items-center gap-0.5 rounded-full border bg-muted/60 p-0.5">
-      {opt("careful", "Careful mode", "Careful mode: it reads the rules first and asks you (question cards, live permission prompts) when a decision is yours")}
-      {opt("handoff", "Hand off mode", "Hand off mode: same care and safety rules, but it never waits for you; it makes the cautious choice, skips anything that needs your yes, and lists both at the end")}
+      {opt("careful", "Careful mode", `${t ? "This conversation" : "The new conversation"} in Careful mode: it reads the rules first and asks you (question cards, live permission prompts) when a decision is yours`)}
+      {opt("handoff", "Hand off mode", `${t ? "This conversation" : "The new conversation"} in Hand off mode: same care and safety rules, but it never waits for you; it makes the cautious choice, skips anything that needs your yes, and lists both at the end. Conversations it opens are in Hand off mode too`)}
     </div>
   )
 }
@@ -55,7 +61,7 @@ function AutoCodexSwitch({ state }: { state: State }) {
   )
 }
 
-export function Composer({ t, state, text, setText, model, setModel, project, setProject, flash, boxRef, onSend, sending, onArchived, pics, setPics, onStart, onEnd }: {
+export function Composer({ t, state, text, setText, model, setModel, project, setProject, newStyle, setNewStyle, flash, boxRef, onSend, sending, onArchived, pics, setPics, onStart, onEnd }: {
   t: Thread | null
   state: State
   text: string
@@ -64,6 +70,8 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
   setModel: (v: string) => void
   project: string
   setProject: (v: string) => void
+  newStyle: "careful" | "handoff" // the mode a new conversation starts in
+  setNewStyle: (v: "careful" | "handoff") => void
   flash: string | null
   boxRef: RefObject<HTMLTextAreaElement | null>
   onSend: () => void
@@ -210,7 +218,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
             <Flag className="size-3.5" /> End session
           </Button>
         )}
-        <ModeSwitch state={state} />
+        {!t?.workbench && <ModeSwitch t={t} newStyle={newStyle} setNewStyle={setNewStyle} />}
         <AutoCodexSwitch state={state} />
         <Select10 label="Model" value={model} onValueChange={(v) => { setModel(v); void saveModel(v) }}
           groups={modelOptions(state.models, state.providers)} title="Saved on the server, so every browser sends the same model. You can change it between messages of one conversation." />

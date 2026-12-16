@@ -103,7 +103,7 @@ export interface State {
   models: Record<string, string> // alias -> label, e.g. opus -> "Opus 5.5"
   providers: Record<string, "claude" | "openai"> // alias -> which CLI runs it
   chosenModel: string
-  style: "careful" | "handoff" // the page's Careful mode / Hand off mode switch
+  styles: Record<string, "careful" | "handoff"> // each conversation's Careful / Hand off mode
   autoCodex: boolean // the Auto Codex switch: Codex takes over while Claude is at its usage limit
   claudeLimit: string | null // when Claude's usage limit resets, while it is known and still ahead
   permission: { confirm: "dialog" | "none" | "unavailable"; scopes: { id: string; label: string; path: string }[] }
@@ -115,7 +115,7 @@ export interface State {
   codex: string | null // the Codex model for second opinions and taking over (null: Codex is not set up)
   projects: Project[]
   endText: string // End session's standard closer, for a conversation without a project
-  meta: Record<string, { workbench?: { month: string; item: string }; handoverFrom?: string; handoverTo?: string }> // per conversation
+  meta: Record<string, { workbench?: { month: string; item: string }; handoverFrom?: string; handoverTo?: string; style?: "careful" | "handoff" }> // per conversation
   workbench: { online: boolean; month?: string; label?: string; project?: string }
 }
 
@@ -136,6 +136,7 @@ export interface Thread {
   when: string
   project: string // "" when the conversation has none
   workbench: boolean // a workbench item's conversation (it takes new turns only from the item's card)
+  style: "careful" | "handoff" // this conversation's mode (its next messages are sent in it)
   handoverFrom: string // the conversation this one was started from with a handover ("" if none)
   handoverTo: string // the conversation this one was handed over to ("" if none)
 }
@@ -180,6 +181,7 @@ export function group(state: State): Thread[] {
       when: last.finishedAt || last.startedAt || last.at,
       project: items[0].project || "",
       workbench: !!state.meta?.[id]?.workbench,
+      style: (state.styles?.[id] === "handoff" ? "handoff" : "careful") as Thread["style"],
       handoverFrom: state.meta?.[id]?.handoverFrom || "",
       handoverTo: state.meta?.[id]?.handoverTo || "",
     }

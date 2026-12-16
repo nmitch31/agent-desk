@@ -562,13 +562,11 @@ describe("desk end to end with a fake claude", () => {
       await until((s) => s.requests.find((r) => r.id === h.id)?.status === "done")
 
       // Hand off mode: no question tool, no hook (Codex's own review decides).
-      await post("/api/style", { style: "handoff" })
-      const f = await (await post("/api/send", { text: "permitme while away", model: "gpt-test" })).json()
+      const f = await (await post("/api/send", { text: "permitme while away", model: "gpt-test", style: "handoff" })).json()
       await until((s) => s.requests.find((r) => r.id === f.id)?.status === "done")
       assert.equal((await (await fetch(`${base}/api/request/${f.id}`)).json()).result, "hook said: no permission hook".replace("hook said: ", ""))
     } finally {
       desk.config.permissionMode = was
-      await post("/api/style", { style: "careful" })
     }
 
     // Only a running run's own token reaches /api/ask.
@@ -604,9 +602,8 @@ describe("desk end to end with a fake claude", () => {
   })
 
   it("keeps a Hand off run untimed after switching back to Careful", async () => {
-    await post("/api/style", { style: "handoff" })
-    const a = await (await post("/api/send", { text: "sleep please", model: "sonnet" })).json()
-    await post("/api/style", { style: "careful" })
+    const a = await (await post("/api/send", { text: "sleep please", model: "sonnet", style: "handoff" })).json()
+    await post("/api/style", { style: "careful", thread: a.thread })
     const s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "running")
     assert.equal(s.requests.find((r) => r.id === a.id).timeoutSeconds, 0)
     assert.equal(desk.jobs.get(a.id).timer, undefined)
@@ -615,18 +612,21 @@ describe("desk end to end with a fake claude", () => {
     await until((s) => s.requests.find((r) => r.id === a.id)?.status === "stopped")
   })
 
-  it("switches between With me and Hand off: the mode is saved, kept per message, and hand-off runs never wait", async () => {
-    assert.equal((await state()).style, "careful")
-    assert.equal((await (await post("/api/style", { style: "sideways" })).json()).ok, false)
-    assert.equal((await (await post("/api/style", { style: "handoff" })).json()).ok, true)
-    assert.equal((await state()).style, "handoff")
-    const a = await (await post("/api/send", { text: "away task", model: "sonnet", project: "alpha" })).json()
+  it("keeps Careful / Hand off per conversation: new ones start Careful, the mode is kept per message, hand-off runs never wait", async () => {
+    // A new conversation is Careful unless Hand off is picked for it; another conversation stays as it was.
+    const plain = await (await post("/api/send", { text: "plain task", model: "sonnet" })).json()
+    assert.equal((await state()).styles[plain.thread], "careful")
+    const a = await (await post("/api/send", { text: "away task", model: "sonnet", project: "alpha", style: "handoff" })).json()
     let s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")
     assert.equal(s.requests.find((r) => r.id === a.id).style, "handoff")
+    assert.deepEqual([s.styles[a.thread], s.styles[plain.thread]], ["handoff", "careful"])
+    assert.equal((await (await post("/api/style", { style: "sideways", thread: a.thread })).json()).ok, false)
+    assert.equal((await (await post("/api/style", { style: "handoff" })).json()).ok, false) // a conversation must be named
     const full = (await (await fetch(`${base}/api/request/${a.id}`)).json()).result
     assert.match(full, /ran in alpha; told about Alpha; hand-off; desk tools \(send\) without prompts/) // only send_to_project (sent at once): no question tool, no permission prompts
-    // Back to With me: the next message checks in again; the earlier one keeps its mode.
-    await post("/api/style", { style: "careful" })
+    // This conversation back to Careful: its next message checks in again; the earlier one keeps its mode.
+    assert.equal((await (await post("/api/style", { style: "careful", thread: a.thread })).json()).ok, true)
+    assert.equal((await state()).styles[a.thread], "careful")
     const b = await (await post("/api/send", { text: "here task", model: "sonnet", thread: a.thread })).json()
     s = await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
     assert.equal(s.requests.find((r) => r.id === b.id).style, undefined)

@@ -63,6 +63,8 @@ export default function App() {
   const setProjectView = (v: string) => { setProjectViewState(v); remember("desk-project-view", v) }
   const [newProject, setNewProjectState] = useState(() => remembered("desk-project-new", ""))
   const setNewProject = (v: string) => { setNewProjectState(v); remember("desk-project-new", v) }
+  // A new conversation's mode: Careful unless Hand off is picked for it (each conversation keeps its own).
+  const [newStyle, setNewStyle] = useState<"careful" | "handoff">("careful")
   const [listOpen, setListOpen] = usePanel("list")
   const [pane, setPane] = useState<"list" | "convo">(() => (location.hash.slice(1) ? "convo" : "list"))
   // While the workbench is open, its items' conversations are listed under it, not among the others.
@@ -226,7 +228,7 @@ export default function App() {
     }
     setSending(true)
     try {
-      const res = await sendMessage(body, model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })))
+      const res = await sendMessage(body, model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })), newStyle)
       if (!res?.ok) return
       done()
       for (const p of pics) URL.revokeObjectURL(p.url)
@@ -236,11 +238,11 @@ export default function App() {
     } finally { setSending(false) }
   }
   const composer = (
-    <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={setModelPick} project={project} setProject={setNewProject}
+    <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={setModelPick} project={project} setProject={setNewProject} newStyle={newStyle} setNewStyle={setNewStyle}
       flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
       onStart={() => void send(startOf(state, project))} onEnd={() => t && void send(endOf(state, t.project))} />
   )
-  const startNew = () => { select(null); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
+  const startNew = () => { select(null); setNewStyle("careful"); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
 
   return (
     <TooltipProvider delay={300}>

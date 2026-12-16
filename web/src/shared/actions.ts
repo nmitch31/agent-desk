@@ -24,8 +24,8 @@ async function act(url: string, payload: Record<string, unknown>): Promise<Resul
 }
 
 export interface Attachment { name: string; type: string; data: string } // data: base64, no "data:" prefix
-export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = []) =>
-  act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(images.length ? { images } : {}) })
+export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = [], style: "careful" | "handoff" = "careful") =>
+  act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(thread ? {} : { style }), ...(images.length ? { images } : {}) })
 // Pictures saved on the desk first, for a turn another program starts (the workbench's Discuss and Adjust).
 export async function uploadImages(images: Attachment[]): Promise<Picture[] | null> {
   const res = await act("/api/upload", { images })
@@ -34,7 +34,7 @@ export async function uploadImages(images: Attachment[]): Promise<Picture[] | nu
 export const answerQuestion = (id: string, answers: { picked: string[]; other: string }[]) => act("/api/answer", { id, answers })
 export const answerSend = (id: string, allow: boolean, reason = "", fresh = false) => act("/api/answer", { id, allow, reason, fresh })
 export const answerPermission = (id: string, allow: boolean, reason = "") => act("/api/answer", { id, allow, reason })
-export const saveStyle = (style: "careful" | "handoff") => act("/api/style", { style })
+export const saveStyle = (style: "careful" | "handoff", thread: string) => act("/api/style", { style, thread })
 export const saveModel = (model: string) => act("/api/model", { model })
 export const saveTitle = (thread: string, title: string) => act("/api/title", { thread, title })
 export const openFile = (path: string, base: string) => act("/api/open", { path, base })

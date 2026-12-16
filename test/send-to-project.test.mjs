@@ -94,17 +94,23 @@ test("a conversation sends to another project's conversation with the person's O
     assert.match(await reply(k.id), /^send_to_project said: Sent with the user's OK to /)
 
     // 6. Hand off mode sends at once, no card (the user said yes, 2026-12-08), for Claude and Codex; the message says so.
-    await post("/api/style", { style: "handoff" })
     const before = beta(await state()).length
-    const f = await post("/api/send", { text: "sendme while away", model: "sonnet", project: "alpha" })
+    const f = await post("/api/send", { text: "sendme while away", model: "sonnet", project: "alpha", style: "handoff" })
     assert.match(await reply(f.id), /send_to_project said: Sent to .*; sent at once in hand-off mode\)\. It /)
     s = await state()
     const away = beta(s).at(-1)
     assert.equal(beta(s).length, before + 1)
     assert.deepEqual([away.sentFrom.auto, away.sentFrom.depth], [true, 1])
     assert.match(away.text, /sent automatically in hand-off mode \(the user is away\):\n\nPlease check the beta tracker$/)
-    const fc = await post("/api/send", { text: "sendme from codex away", model: "gpt-test", project: "alpha" })
+    const fc = await post("/api/send", { text: "sendme from codex away", model: "gpt-test", project: "alpha", style: "handoff" })
     assert.match(await reply(fc.id), /^send_to_project said: Sent to .*sent at once in hand-off mode/)
+
+    // 11. A conversation another one opens takes the opener's mode (the user, 2026-12-16); an existing one keeps its own.
+    const opened = (from) => desk.send({ text: "opened", model: "sonnet", project: "beta", from: { thread: from, request: "x", title: "t" }, noSteer: true })
+    const fromAway = opened(f.thread), fromCareful = opened(k.thread)
+    s = await state()
+    assert.deepEqual([s.styles[f.thread], s.styles[fromAway.thread], s.styles[k.thread], s.styles[fromCareful.thread]], ["handoff", "handoff", "careful", "careful"])
+    assert.equal(s.styles[away.thread], "careful") // the idle beta conversation the hand-off send continued stays as it was
 
     // 10. A chain of automatic sends stops after three in a row.
     desk.store.update(away.id, { sentFrom: { ...away.sentFrom, depth: 3 } })

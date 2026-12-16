@@ -257,7 +257,7 @@ export class Desk {
     this.pump()
   }
 
-  send({ text, model, thread, project, images, from, noSteer = false }) {
+  send({ text, model, thread, project, images, from, noSteer = false, style }) {
     const pics = this.checkImages(images)
     if (pics.error) return { ok: false, message: pics.error }
     let body = String(text || "").trim()
@@ -289,7 +289,11 @@ export class Desk {
     const threadId = thread || randomUUID()
     if (this.store.state.archived[threadId]) { delete this.store.state.archived[threadId] }
     const saved = this.saveImages(id, pics.list)
-    this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(this.handoff() ? { style: "handoff" } : {}), ...(where ? { project: where } : {}), ...(from ? { sentFrom: from } : {}) })
+    // Careful / Hand off belongs to the conversation (the user, 2026-12-16). A new one takes the mode picked on the page
+    // (Careful unless Hand off was picked), or, when another conversation opened it, that conversation's mode.
+    if (!thread) this.store.state.meta[threadId] = { ...this.store.state.meta[threadId], style: from?.thread ? this.threadStyle(from.thread) : style === "handoff" ? "handoff" : "careful" }
+    const away = this.threadStyle(threadId) === "handoff"
+    this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(away ? { style: "handoff" } : {}), ...(where ? { project: where } : {}), ...(from ? { sentFrom: from } : {}) })
     this.pump()
     const r = this.store.find(id)
     return { ok: true, id, thread: threadId, ...(r?.switched ? { message: `Claude is at its usage limit${r.switched.until ? ` until ${clock(r.switched.until)}` : ""}, so Codex answers this one.` } : {}) }
@@ -356,7 +360,7 @@ export class Desk {
       status: "done", model: r.model, provider: this.providerOf(r), modelLabel: r.modelLabel, at: now(), finishedAt: now(), from: old,
       ...(r.project ? { project: r.project } : {}) })
     s.titles[fresh] = short(`${title.replace(/ \(continued\)$/, "")} (continued)`, 160)
-    s.meta[fresh] = { ...s.meta[fresh], handoverFrom: old }
+    s.meta[fresh] = { ...s.meta[fresh], handoverFrom: old, style: this.threadStyle(old) }
     s.meta[old] = { ...s.meta[old], handoverTo: fresh }
     s.archived[old] = now()
     this.store.save()
@@ -564,14 +568,23 @@ export class Desk {
     return this.models[m] ? m : "sonnet"
   }
 
-  // The page's "Careful mode / Hand off mode" switch, shared by every browser. Each message keeps the mode it was sent in.
-  handoff() { return this.store.state.style === "handoff" }
+  // Careful mode / Hand off mode, per conversation (meta.style; the user, 2026-12-16). A conversation from before that
+  // keeps the mode its latest message was sent in. Each message keeps the mode it was sent in, so switching never
+  // changes a reply that is already working.
+  threadStyle(thread) {
+    const set = this.store.state.meta[thread]?.style
+    if (set === "handoff" || set === "careful") return set
+    const items = this.store.thread(thread).filter((r) => !r.profile && r.kind !== "handover")
+    return items.length && items[items.length - 1].style === "handoff" ? "handoff" : "careful"
+  }
 
-  setStyle(style) {
+  setStyle({ style, thread }) {
     if (style !== "careful" && style !== "handoff") return { ok: false, message: "Unknown mode." }
-    this.store.state.style = style
+    if (!thread || !this.store.thread(thread).length) return { ok: false, message: "Pick a conversation first: a new one takes the mode shown when you send it." }
+    if (this.store.state.meta[thread]?.workbench) return { ok: false, message: "A workbench item's conversation follows the workbench's own rules." }
+    this.store.state.meta[thread] = { ...this.store.state.meta[thread], style }
     this.store.save()
-    return { ok: true, message: style === "handoff" ? "Hand off mode: new messages carry on without waiting for you, and list what needs you." : "Careful mode: new messages check in with you when a decision is yours." }
+    return { ok: true, message: style === "handoff" ? "Hand off mode for this conversation: its next messages carry on without waiting for you, and list what needs you." : "Careful mode for this conversation: its next messages check in with you when a decision is yours." }
   }
 
   setModel(model) {
@@ -1257,7 +1270,7 @@ export class Desk {
     for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
       generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
-      chosenModel: this.chosenModel(), style: s.style === "handoff" ? "handoff" : "careful",
+      chosenModel: this.chosenModel(), styles: Object.fromEntries([...new Set(s.requests.map((r) => r.thread))].map((t) => [t, this.threadStyle(t)])),
       autoCodex: s.autoCodex !== false, claudeLimit: this.limitUntil(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
       projects: (this.config.projects || []).map((p) => ({ id: p.id, name: p.name, path: p.path, maxRunning: p.maxRunning, missing: p.missing, start: startText(p), end: endText(p) })),
