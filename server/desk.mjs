@@ -1051,15 +1051,24 @@ export class Desk {
       return { error: `"${back.title}" is waiting for this reply and gets it as soon as you finish: answer in your reply instead of sending a message.` }
     }
     const pick = want === "auto" && back && !this.store.state.archived[back.thread] ? this.threadInfo(back.thread) : null
-    const target = thread ? this.threadInfo(thread) : pick || (want === "auto" ? this.idleConversation(proj.id, r.thread) : null)
-    return { project: proj.id, projectName: proj.name, message, wait, target, pinned: !!thread, start: startText(proj) }
+    let target = thread ? this.threadInfo(thread) : pick || (want === "auto" ? this.idleConversation(proj.id, r.thread) : null)
+    // The receiving conversation should work in the sender's mode (the user, 2026-12-16). From Hand off mode a
+    // conversation in Careful mode is never used, since it would stop and wait for the user: a new conversation (which
+    // takes the sender's mode) gets the message instead. From Careful mode, the card asks whether to use a Hand off
+    // conversation anyway or start a new Careful one.
+    const mode = r.style === "handoff" ? "handoff" : "careful"
+    let passed = null, mismatch = ""
+    if (target && target.style !== mode) {
+      if (mode === "handoff") { passed = { thread: target.thread, title: target.title }; target = null } else mismatch = target.style
+    }
+    return { project: proj.id, projectName: proj.name, message, wait, target, pinned: !!thread && !!target, start: startText(proj), ...(mismatch ? { mismatch } : {}), ...(passed ? { passed } : {}) }
   }
 
   threadInfo(thread) {
     const items = this.store.thread(thread)
     if (!items.length) return null
     const last = items[items.length - 1]
-    return { thread, title: this.store.state.titles[thread] || short(items[0].text, 80), at: last.finishedAt || last.at, busy: items.some(isActive) }
+    return { thread, title: this.store.state.titles[thread] || short(items[0].text, 80), at: last.finishedAt || last.at, busy: items.some(isActive), style: this.threadStyle(thread) }
   }
 
   // The project's latest conversation, if it is idle, was active in the last RECENT_MS and its context is not nearly
@@ -1104,7 +1113,7 @@ export class Desk {
     if (!res.ok) return res
     const sent = this.store.find(res.id)
     return { ok: true, answer: { sent: true, auto, id: res.id, thread: res.thread, fresh: !target, wait: p.wait, projectName: p.projectName,
-      title: target?.title || "new conversation", queued: sent?.status === "queued" } }
+      title: target?.title || "new conversation", queued: sent?.status === "queued", ...(p.passed && !target ? { passed: p.passed } : {}) } }
   }
 
   // send_to_project with wait: hold until the sent message's reply has finished (up to ASK_HOLD_MS per call).

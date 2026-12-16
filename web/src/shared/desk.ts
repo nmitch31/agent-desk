@@ -93,7 +93,7 @@ export type Ask =
   | { id: string; at: string; kind: "question"; payload: { questions: AskQuestion[] } }
   | { id: string; at: string; kind: "permission"; payload: { tool: string; what: string; description?: string; rule?: string } }
   | { id: string; at: string; kind: "send"; payload: { project: string; projectName: string; message: string; wait: boolean; pinned: boolean; start: string;
-      target: { thread: string; title: string; at: string; busy: boolean } | null } }
+      target: { thread: string; title: string; at: string; busy: boolean; style?: "careful" | "handoff" } | null; mismatch?: "careful" | "handoff" } }
 
 export interface State {
   generatedAt: string

@@ -94,7 +94,7 @@ async function tool(name, args) {
     try { a = await ask("send", { project: args?.project, message: args?.message, conversation: args?.conversation, wait: !!args?.wait }) }
     catch (e) { return text(e.message, true) }
     if (!a?.sent) return text(a?.message || "Not sent.", !a?.sent && !a?.declined)
-    const where = `[${a.title}](#${a.thread}) (${a.projectName}, ${a.fresh ? "a new conversation" : "continued an existing conversation"}${a.auto ? "; sent at once in hand-off mode" : ""})`
+    const where = `[${a.title}](#${a.thread}) (${a.projectName}, ${a.fresh ? "a new conversation" : "continued an existing conversation"}${a.auto ? "; sent at once in hand-off mode" : ""}${a.passed ? `; "${a.passed.title}" is in Careful mode, so a new Hand off conversation took it` : ""})`
     const how = a.auto ? "Sent" : "Sent with the user's OK"
     if (!a.wait) return text(`${how} to ${where}. It ${a.queued ? "waits its turn there" : "starts there now"}; its reply shows in that conversation.`)
     const r = await replyOf(URL_BASE, TOKEN, a.id)

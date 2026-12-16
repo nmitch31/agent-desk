@@ -118,7 +118,7 @@ function PermissionCard({ a }: { a: Extract<Ask, { kind: "permission" }> }) {
 // send_to_project: a message for another project's conversation, sent only once the person says so. The desk picked
 // where it goes (the project's idle recent conversation, or a new one); the person can choose a new one instead.
 function SendCard({ a }: { a: Extract<Ask, { kind: "send" }> }) {
-  const { projectName, message, wait, target, pinned } = a.payload
+  const { projectName, message, wait, target, pinned, mismatch } = a.payload
   const [fresh, setFresh] = useState(false)
   const [reason, setReason] = useState("")
   const [sent, setSent] = useState(false)
@@ -133,10 +133,20 @@ function SendCard({ a }: { a: Extract<Ask, { kind: "send" }> }) {
       <p className="mb-1.5 text-[14px] leading-snug [overflow-wrap:anywhere]">
         {continuing
           ? <>Continues <a href={`#${target.thread}`} className="font-medium text-sky-700 underline dark:text-sky-300">{target.title}</a> ({target.busy ? "working now: it waits its turn" : `idle, last active ${ago(target.at)}`}).</>
-          : <>Starts a new {projectName} conversation, opened with the project's Start text.</>}
+          : <>Starts a new {projectName} conversation{mismatch ? " in Careful mode" : ""}, opened with the project's Start text.</>}
         {wait && " This reply waits for theirs and reads it."}
       </p>
-      {target && !pinned && (
+      {/* This conversation is in Careful mode and the one picked is in Hand off mode: ask which (the user, 2026-12-16). */}
+      {target && mismatch === "handoff" && (
+        <div className="mb-2 rounded-lg bg-amber-500/10 px-3 py-2 text-[13px] text-amber-950 dark:text-amber-100">
+          <b>{target.title}</b> is in Hand off mode: it carries on without stopping to ask you. Send it there anyway, or to a new conversation in Careful mode?
+          <div className="mt-1.5 flex flex-wrap gap-3 text-xs">
+            <label className="flex items-center gap-1.5"><input type="radio" name={`fresh-${a.id}`} disabled={sent} checked={!fresh} onChange={() => setFresh(false)} /> Send to it (Hand off)</label>
+            <label className="flex items-center gap-1.5"><input type="radio" name={`fresh-${a.id}`} disabled={sent} checked={fresh} onChange={() => setFresh(true)} /> A new conversation (Careful)</label>
+          </div>
+        </div>
+      )}
+      {target && !pinned && !mismatch && (
         <label className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
           <input type="checkbox" disabled={sent} checked={fresh} onChange={(e) => setFresh(e.target.checked)} /> Start a new conversation instead
         </label>
