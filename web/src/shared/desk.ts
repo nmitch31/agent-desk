@@ -26,6 +26,7 @@ export interface Request {
   modelLabel?: string
   at: string
   startedAt?: string
+  timeoutSeconds?: number
   finishedAt?: string
   status: Status
   result?: string

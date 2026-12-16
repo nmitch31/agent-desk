@@ -132,7 +132,7 @@ The ones that matter most:
 | `DESK_OPENAI_MODELS` | the Codex CLI's own list | OpenAI models to offer, as `id=Label, id2=Label2`; `off` hides them. They appear only when `codex` is installed |
 | `DESK_PERMISSION_CONFIRM` | `dialog` | `none` lets Add permission write without the on-screen dialog (see Permissions) |
 | `DESK_MAX_PARALLEL` | `3` | Runs at once |
-| `DESK_TIMEOUT_MIN` | `60` | A run is stopped after this many minutes |
+| `DESK_TIMEOUT_MIN` | `0` | No run deadline by default. Set a positive number of minutes to stop runs automatically. |
 | `DESK_EXTRA_ARGS` | none | Extra `claude` flags for every run, such as `--chrome` or `--add-dir ~/notes` |
 | `DESK_SYSTEM_PROMPT_FILE` | built in | Replace the instructions appended to Claude Code's system prompt |
 
@@ -183,7 +183,7 @@ The server talks only to this desk, with a token made for that one run; it ends 
 
 **Codex, in Careful mode, gets the same cards** (not a read-only second opinion, not in Hand off mode):
 
-- **Questions:** the same MCP server (with `DESK_TOOLS=ask`, so only `ask_user`), given as `-c mcp_servers.desk.*` with `default_tools_approval_mode="approve"` for that one server (Codex otherwise refuses an MCP call in `exec` mode: "requires approval, but approval policy is never") and `tool_timeout_sec` = the run's time limit.
+- **Questions:** the same MCP server (with `DESK_TOOLS=ask`, so only `ask_user`), given as `-c mcp_servers.desk.*` with `default_tools_approval_mode="approve"` for that one server (Codex otherwise refuses an MCP call in `exec` mode: "requires approval, but approval policy is never") and `tool_timeout_sec` = the run's time limit (24 hours per tool or permission wait when the run has no deadline).
 - **Permission prompts (auto mode):** when Codex asks to go beyond its sandbox (network, writing outside the project), its `PermissionRequest` hook (`server/codex-hook.mjs`) shows **Allow once** / **Deny** (no Always allow: a Claude Code rule means nothing to Codex), and Codex waits. The hook answers before Codex's automatic review, so in Careful mode you decide every escalation; in Hand off mode the automatic review decides, as before. In other modes Codex cannot escalate in `exec`, so there is no hook.
 - **Hook trust:** Codex runs only hooks the user trusted, unless the run passes `--dangerously-bypass-hook-trust`, which skips that review for *every* hook it loads. So before each run the desk checks that its own hook would be the only one (none in `~/.codex/config.toml` or `hooks.json`, none in a `.codex` folder from the run's folder up, none shipped by an enabled plugin). If another hook is found, that run gets no permission cards (its reply is tagged "no permission cards: other Codex hooks found") and the automatic review decides.
 

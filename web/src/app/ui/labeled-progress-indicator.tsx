@@ -4,16 +4,16 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { FC } from 'react';
 
 // Watermelon labeled-progress-indicator, adapted for a running reply: the label is the step the run is on now
-// (it flips in when a new step arrives) and the bar is how much of the 2-hour limit the run has used.
+// (it flips in when a new step arrives) and the bar appears only for runs with a deadline.
 export interface LabeledProgressIndicatorProps {
   label: string;
-  progress: number; // 0..1
+  progress?: number; // 0..1
   warn?: boolean;
 }
 
 export const LabeledProgressIndicator: FC<LabeledProgressIndicatorProps> = ({ label, progress, warn = false }) => {
   const still = useReducedMotion();
-  const width = `${Math.max(2, Math.min(100, progress * 100)).toFixed(1)}%`;
+  const width = `${Math.max(2, Math.min(100, (progress ?? 0) * 100)).toFixed(1)}%`;
 
   return (
     <div className="flex w-full flex-col gap-2">
@@ -33,7 +33,7 @@ export const LabeledProgressIndicator: FC<LabeledProgressIndicatorProps> = ({ la
         </AnimatePresence>
       </div>
 
-      <div className="h-1.5 w-full overflow-hidden rounded-full border border-black/5 bg-[#F0F0F0] shadow-inner dark:border-white/5 dark:bg-zinc-900">
+      {progress !== undefined && <div className="h-1.5 w-full overflow-hidden rounded-full border border-black/5 bg-[#F0F0F0] shadow-inner dark:border-white/5 dark:bg-zinc-900">
         <motion.div
           initial={false}
           animate={{ width }}
@@ -49,7 +49,7 @@ export const LabeledProgressIndicator: FC<LabeledProgressIndicatorProps> = ({ la
             />
           )}
         </motion.div>
-      </div>
+      </div>}
     </div>
   );
 };

@@ -732,7 +732,7 @@ export class Desk {
         "-c", "features.rollout_budget.sampling_token_weight=1.0", "-c", "features.rollout_budget.reminder_at_remaining_tokens=[4000]",
         "-c", "mcp_servers={}", "-c", `mcp_servers.desk.command=${toml(process.execPath)}`, "-c", `mcp_servers.desk.args=[${toml(MCP_SCRIPT)}]`,
         "-c", `mcp_servers.desk.env={DESK_ASK_URL=${toml(this.askUrl)},DESK_ASK_TOKEN=${toml(token)},DESK_TOOLS="workbench",DESK_WORKBENCH_POLICY=${toml(policy)}}`,
-        "-c", `mcp_servers.desk.tool_timeout_sec=${this.limitSeconds(r)}`, "-c", 'mcp_servers.desk.default_tools_approval_mode="approve"',
+        "-c", `mcp_servers.desk.tool_timeout_sec=${this.toolSeconds(r)}`, "-c", 'mcp_servers.desk.default_tools_approval_mode="approve"',
         "-c", "mcp_servers.desk.required=true")
       return [...args, ...(session ? [session] : []), "-"]
     }
@@ -756,7 +756,7 @@ export class Desk {
   codexDeskArgs(r) {
     const token = this.askToken(r)
     if (!token) return []
-    const limit = this.limitSeconds(r)
+    const limit = this.toolSeconds(r)
     const args = ["-c", `mcp_servers.desk.command=${toml(process.execPath)}`, "-c", `mcp_servers.desk.args=[${toml(MCP_SCRIPT)}]`,
       "-c", `mcp_servers.desk.env={DESK_ASK_URL=${toml(this.askUrl)},DESK_ASK_TOKEN=${toml(token)},DESK_TOOLS=${r.style === "handoff" ? '"send"' : '"page"'},DESK_PROJECT_LIST=${toml((this.config.projects || []).map((p) => `${p.id} (${p.name})`).join(", "))}}`,
       "-c", `mcp_servers.desk.tool_timeout_sec=${limit}`, "-c", `mcp_servers.desk.default_tools_approval_mode="approve"`]
@@ -844,7 +844,7 @@ export class Desk {
       child = spawn(program, [...lead, ...this.args(r)], {
         cwd: this.cwd(r), detached: true, windowsHide: true, stdio: ["pipe", out, err],
         // An MCP tool call (a question, a permission prompt) may wait for the person as long as the run may last.
-        env: childEnv({ ...(this.providerOf(r) === "claude" ? r.profile?.env : {}), DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread, MCP_TOOL_TIMEOUT: String(this.limitSeconds(r) * 1000) }),
+        env: childEnv({ ...(this.providerOf(r) === "claude" ? r.profile?.env : {}), DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread, MCP_TOOL_TIMEOUT: String(this.toolSeconds(r) * 1000) }),
       })
     } catch (e) {
       closeSync(out); closeSync(err)
@@ -853,7 +853,7 @@ export class Desk {
     }
     closeSync(out); closeSync(err) // the child holds its own copies
     const job = { child, timedOut: false, open: false, sent: 0, limit: this.limitSeconds(r) }
-    job.timer = setTimeout(() => {
+    if (job.limit > 0) job.timer = setTimeout(() => {
       job.timedOut = true
       killGroup(child.pid, "SIGTERM")
       setTimeout(() => { if (this.jobs.has(r.id)) killGroup(child.pid, "SIGKILL") }, KILL_GRACE_MS).unref()
@@ -880,6 +880,9 @@ export class Desk {
     }, 250)
     job.watch.unref?.()
   }
+
+  // CLI tools and permission hooks need a positive wait even when the run has no deadline.
+  toolSeconds(r) { return this.limitSeconds(r) || 24 * 60 * 60 }
 
   limitSeconds(r) { return r.profile?.timeoutMinutes ? r.profile.timeoutMinutes * 60 : this.config.timeoutSeconds }
 
@@ -1231,6 +1234,7 @@ export class Desk {
     const requests = [...s.requests].reverse().map((r) => {
       const row = this.shown(r)
       if (r.status === "running") {
+        row.timeoutSeconds = this.limitSeconds(r)
         const p = readProgress(this.store.runFile(r.id), 1)
         const step = p.steps[0]
         // The list only needs one line per running reply; the full step is fetched with the message.

@@ -213,6 +213,11 @@ describe("desk end to end with a fake claude", () => {
     let s = await until((s) => s.requests.find((r) => r.id === a.id)?.lastStep?.tool === "Bash")
     assert.equal(s.requests.find((r) => r.id === b.id).status, "queued")
     assert.equal(s.requests.find((r) => r.id === a.id).lastStep.tool, "Bash")
+    assert.equal(s.timeoutSeconds, 0)
+    assert.equal(desk.jobs.get(a.id).timer, undefined)
+    assert.equal(s.requests.find((r) => r.id === a.id).timeoutSeconds, 0)
+    assert.equal(desk.limitSeconds({ profile: { timeoutMinutes: 5 } }), 300)
+    assert.ok(desk.toolSeconds({}) > 3600)
     assert.equal((await (await post("/api/stop", { id: a.id })).json()).ok, true)
     s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "stopped"
       && s.requests.find((r) => r.id === b.id)?.status === "done")

@@ -94,7 +94,7 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex }: {
   const clamp = !latest && r.status === "done" && result.length > 1800 && !full
   let body: ReactNode = null
   if (r.status === "queued") body = <p className="flex items-center gap-2 text-sm text-muted-foreground"><Clock className="size-4" />{queuedWhy(t, r, slots, wait)}</p>
-  else if (r.status === "running") body = <Live r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} />
+  else if (r.status === "running") body = <Live r={r} d={d} now={now} timeoutSeconds={r.timeoutSeconds ?? timeoutSeconds} />
   else if (r.status === "cancelled") body = <p className="text-sm text-muted-foreground">Cancelled before it started.</p>
   else if (result) body = r.status === "done"
     ? (
@@ -210,11 +210,11 @@ function Live({ r, d, now, timeoutSeconds }: { r: Request; d?: Detail; now: numb
       {steps.length > 0 && <Transcript steps={steps} from={d?.stepFrom || 0} live />}
       {draft && <div aria-live="off"><Markdown text={draft} draft /></div>}
       <div className="rounded-xl bg-muted/60 px-3 py-2.5">
-        <LabeledProgressIndicator label={stepText(last)} progress={used / timeoutSeconds} warn={left <= 10} />
+        <LabeledProgressIndicator label={stepText(last)} progress={timeoutSeconds > 0 ? used / timeoutSeconds : undefined} warn={timeoutSeconds > 0 && left <= 10} />
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <Button9 label="Working" className="font-medium text-sky-700 dark:text-sky-300" />
           <span>{r.startedAt ? `${ago(r.startedAt, now).replace(" ago", "").replace("just now", "under a minute")} so far` : "starting"}</span>
-          <span className={cn(left <= 10 && "font-medium text-amber-700 dark:text-amber-400")}>{left > 0 ? `${left} min left before it is stopped` : "at its time limit"}</span>
+          {timeoutSeconds > 0 && <span className={cn(left <= 10 && "font-medium text-amber-700 dark:text-amber-400")}>{left > 0 ? `${left} min left before it is stopped` : "at its time limit"}</span>}
           {d?.stepCount ? <span>{d.stepCount} steps</span> : null}
         </div>
       </div>
