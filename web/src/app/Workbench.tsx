@@ -308,8 +308,8 @@ function ItemComposer({ root, step, waiting, visual, busy, thread, discussing }:
           ) : (<>
             {waiting && (
               <Button type="button" variant="outline" disabled={!text.trim() || sending || busy} className="rounded-full px-4"
-                title="The agent makes one follow-up commit on dev for what you describe, then it waits for your check again"
-                onClick={() => void go("wrong")}>{visual ? "Adjust" : "Something's wrong: fix it"}</Button>
+                title="Any change to this step, a fix or not: the agent makes one follow-up commit on dev for what you describe, then it waits for your check again"
+                onClick={() => void go("wrong")}>Adjust</Button>
             )}
             <Button type="submit" disabled={!text.trim() || sending} className="rounded-full px-4" title="Research and planning only: it can update the plan and your standing notes, never the theme">Discuss</Button>
           </>)}
@@ -543,7 +543,7 @@ function WaitingCard({ w, cur, wb }: { w: WbWaiting; cur: WbCurrent; wb: WbState
         {!w.later && <Btn tone="ghost" disabled={busy} onClick={() => void wbChoose(w.id, "later")}>Check it later</Btn>}
         <Btn tone="ghost" disabled={busy} onClick={() => void wbChoose(w.id, "next")}>Add a step</Btn>
       </div>
-      <p className="mt-1.5 text-xs text-muted-foreground">To change it, describe what's wrong in the box below and click {w.visual ? "Adjust" : "“Something's wrong: fix it”"}: the agent makes one follow-up commit in this conversation.</p>
+      <p className="mt-1.5 text-xs text-muted-foreground">To change anything about it (a fix or not), describe it in the box below and click <b>Adjust</b>: the agent makes one follow-up commit in this conversation. Discuss only plans, it never changes the site.</p>
     </div>
   )
 }
