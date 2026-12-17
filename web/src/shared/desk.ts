@@ -104,6 +104,7 @@ export interface State {
   providers: Record<string, "claude" | "openai"> // alias -> which CLI runs it
   chosenModel: string
   styles: Record<string, "careful" | "handoff"> // each conversation's Careful / Hand off mode
+  wbItems: Record<string, { style?: "careful" | "handoff"; model?: string }> // each workbench item's own mode and model, by "<month>:<item>"
   autoCodex: boolean // the Auto Codex switch: Codex takes over while Claude is at its usage limit
   claudeLimit: string | null // when Claude's usage limit resets, while it is known and still ahead
   permission: { confirm: "dialog" | "none" | "unavailable"; scopes: { id: string; label: string; path: string }[] }

@@ -125,6 +125,11 @@ const MCP_SCRIPT = join(import.meta.dirname, "desk-mcp.mjs")
 // Codex's PermissionRequest hook for desk runs (server/codex-hook.mjs): its permission prompts reach the page too.
 const HOOK_SCRIPT = join(import.meta.dirname, "codex-hook.mjs")
 const toml = (v) => JSON.stringify(String(v)) // a TOML basic string (same escapes as JSON) for codex -c key=value
+// A workbench turn in Hand off mode (the user, 2026-12-17): it has no question tool, so it must not wait for an answer.
+const WB_HANDOFF_NOTE = "The user is away (Hand off mode): nobody can answer a question during this turn. Don't stop to ask: where a decision is the user's, make the cautious choice (or leave it undone), carry on, and list each such decision at the end of your reply. The workbench's own approval steps still wait for the user."
+// Which workbench item a conversation belongs to, as "<month>:<item>". A step's id is its item's id plus letters
+// (P16b, P16c belong to P16), and the item's settings cover all its steps and parts.
+export const wbKey = (w) => (w?.month && w?.item ? `${w.month}:${String(w.item).replace(/[a-z]+$/, "")}` : "")
 const ASK_NOTE = "To ask the user a multiple-choice question when you are blocked on a decision that is genuinely theirs, use the mcp__desk__ask_user tool (AskUserQuestion is not available here). It shows the question in Agent Desk and waits for their answer."
 // Page Claude runs in Careful mode also get send_to_project (a message to another project's conversation).
 const SEND_NOTE = "When work or a question belongs to another project (for example a prompt meant for another project's session), use the mcp__desk__send_to_project tool instead of printing a prompt for the user to copy and paste: the user confirms each send in Agent Desk, and the desk picks that project's idle conversation or starts a new one. Write the message so it stands on its own. Set wait when you need the other conversation's reply to carry on."
@@ -373,8 +378,12 @@ export class Desk {
     const body = String(text || "").trim()
     if (!body) return { ok: false, message: "A run needs a message." }
     if (body.length > 400000) return { ok: false, message: "That message is over 400,000 characters." }
-    const pick = this.models[model] && this.models[model].provider === "claude" ? model : ""
+    // A workbench item's own model and mode, picked on the page (the user, 2026-12-17), win over the workbench's default.
+    const item = workbench && typeof workbench === "object" ? this.store.state.wbItems?.[wbKey(workbench)] : null
+    const chosen = item?.model && this.models[item.model]?.provider === "claude" ? item.model : ""
+    const pick = chosen || (this.models[model] && this.models[model].provider === "claude" ? model : "")
     if (!pick) return { ok: false, message: `Unknown Claude model: ${model}` }
+    const away = item?.style === "handoff"
     const clean = cleanProfile(profile)
     if (clean.error) return { ok: false, message: clean.error }
     const pics = this.uploadedImages(images)
@@ -391,7 +400,7 @@ export class Desk {
       this.store.state.meta[threadId] = { ...this.store.state.meta[threadId], workbench: { month: String(workbench.month || ""), item: String(workbench.item || "") } }
     }
     const shown = String(workbench?.shown || "").trim() // what the page shows as "You" (the full prompt stays in the run)
-    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown: short(shown, 4000) } : {}), ...(pics.list.length ? { images: pics.list } : {}), model: pick, provider: "claude", at: now(), status: "queued", profile: clean.profile, ...(proj ? { project: proj.id } : {}) })
+    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown: short(shown, 4000) } : {}), ...(pics.list.length ? { images: pics.list } : {}), model: pick, provider: "claude", at: now(), status: "queued", profile: clean.profile, ...(away ? { style: "handoff" } : {}), ...(proj ? { project: proj.id } : {}) })
     this.pump()
     return { ok: true, id, thread: threadId }
   }
@@ -572,6 +581,8 @@ export class Desk {
   // keeps the mode its latest message was sent in. Each message keeps the mode it was sent in, so switching never
   // changes a reply that is already working.
   threadStyle(thread) {
+    const wb = this.store.state.meta[thread]?.workbench
+    if (wb) return this.store.state.wbItems?.[wbKey(wb)]?.style === "handoff" ? "handoff" : "careful"
     const set = this.store.state.meta[thread]?.style
     if (set === "handoff" || set === "careful") return set
     const items = this.store.thread(thread).filter((r) => !r.profile && r.kind !== "handover")
@@ -581,10 +592,34 @@ export class Desk {
   setStyle({ style, thread }) {
     if (style !== "careful" && style !== "handoff") return { ok: false, message: "Unknown mode." }
     if (!thread || !this.store.thread(thread).length) return { ok: false, message: "Pick a conversation first: a new one takes the mode shown when you send it." }
-    if (this.store.state.meta[thread]?.workbench) return { ok: false, message: "A workbench item's conversation follows the workbench's own rules." }
+    const wb = this.store.state.meta[thread]?.workbench
+    if (wb) return this.setItem({ month: wb.month, item: wb.item, style })
     this.store.state.meta[thread] = { ...this.store.state.meta[thread], style }
     this.store.save()
     return { ok: true, message: style === "handoff" ? "Hand off mode for this conversation: its next messages carry on without waiting for you, and list what needs you." : "Careful mode for this conversation: its next messages check in with you when a decision is yours." }
+  }
+
+  // A workbench item's own settings (the user, 2026-12-17): its mode (Careful / Hand off) and the Claude model its
+  // next turns run on ("" = the workbench's default). They cover every step and part of the item, and a part that
+  // starts later; they apply from the item's next turn.
+  setItem({ month, item, style, model }) {
+    const key = wbKey({ month: String(month || ""), item: String(item || "") })
+    if (!key) return { ok: false, message: "Which workbench item?" }
+    const s = this.store.state
+    const cur = { ...(s.wbItems ||= {})[key] }
+    if (style !== undefined) {
+      if (style !== "careful" && style !== "handoff") return { ok: false, message: "Unknown mode." }
+      cur.style = style
+    }
+    if (model !== undefined) {
+      if (model && this.models[model]?.provider !== "claude") return { ok: false, message: "A workbench item runs on a Claude model (Auto Codex takes over at Claude's usage limit)." }
+      if (model) cur.model = model; else delete cur.model
+    }
+    s.wbItems[key] = cur
+    this.store.save()
+    const message = style === "handoff" ? "Hand off mode for this item: its turns carry on without stopping to ask, and list what needs you. Approving still waits for you."
+      : style === "careful" ? "Careful mode for this item: its turns can stop to ask you." : model !== undefined ? `This item's next turns run on ${model ? this.models[model].label || model : "the workbench's default model"}.` : ""
+    return { ok: true, ...(message ? { message } : {}) }
   }
 
   setModel(model) {
@@ -806,7 +841,7 @@ export class Desk {
       "--verbose", "--include-partial-messages", "--permission-mode", p.permissionMode]
     // A profile that asks for the question tool gets the desk's MCP server, but no permission prompts: its rules stay exact.
     const token = this.askToken(r)
-    const system = [p.systemPrompt, token ? ASK_NOTE : ""].filter(Boolean).join("\n\n")
+    const system = [p.systemPrompt, token ? ASK_NOTE : "", r.style === "handoff" ? WB_HANDOFF_NOTE : ""].filter(Boolean).join("\n\n")
     if (system) args.push("--append-system-prompt", system)
     if (token) args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token, DESK_TOOLS: "ask" } } } }))
     // These flags take several values each, so every list ends at the next flag (the message goes in on stdin).
@@ -898,8 +933,9 @@ export class Desk {
   toolSeconds(r) { return this.limitSeconds(r) || 24 * 60 * 60 }
 
   limitSeconds(r) {
+    if (r.style === "handoff") return 0
     if (r.profile?.timeoutMinutes) return r.profile.timeoutMinutes * 60
-    return r.style === "handoff" ? 0 : this.config.timeoutSeconds
+    return this.config.timeoutSeconds
   }
 
   finish(id, code, startError) {
@@ -1139,6 +1175,7 @@ export class Desk {
   askToken(r) {
     const workbench = this.providerOf(r) === "openai" && this.workbenchCodex(r)
     if (!this.askUrl || (r.profile && !r.profile.ask && !workbench) || r.kind === "handover") return ""
+    if (r.profile && r.style === "handoff" && !workbench) return "" // Hand off mode: nobody is there to answer
     // Codex: page messages in Careful mode only (not a read-only second opinion, not a profile run).
     if (this.providerOf(r) === "openai" && !workbench && (r.profile || r.readOnly)) return ""
     this.tokens ||= new Map()
@@ -1279,7 +1316,7 @@ export class Desk {
     for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
       generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
-      chosenModel: this.chosenModel(), styles: Object.fromEntries([...new Set(s.requests.map((r) => r.thread))].map((t) => [t, this.threadStyle(t)])),
+      chosenModel: this.chosenModel(), wbItems: s.wbItems || {}, styles: Object.fromEntries([...new Set(s.requests.map((r) => r.thread))].map((t) => [t, this.threadStyle(t)])),
       autoCodex: s.autoCodex !== false, claudeLimit: this.limitUntil(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
       projects: (this.config.projects || []).map((p) => ({ id: p.id, name: p.name, path: p.path, maxRunning: p.maxRunning, missing: p.missing, start: startText(p), end: endText(p) })),

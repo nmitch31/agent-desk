@@ -599,6 +599,24 @@ describe("desk end to end with a fake claude", () => {
     await post("/api/answer", { id: q.id, answers: [{ picked: ["Red"], other: "" }] })
     await until((s) => s.requests.find((r) => r.id === b.id)?.status === "done")
     assert.match((await info(b.id)).raw.result, /ask_user said: The user answered in Agent Desk:\n\nQ: Red or blue\?\nA: Red/)
+
+    // A workbench item's own mode and model, set on the page (the user, 2026-12-17), cover its steps' turns: Hand off
+    // takes the question tool away, says so, and drops the time limit; the model wins over the workbench's default.
+    assert.equal((await (await post("/api/wb-item", { month: "2026-10", item: "P9", style: "handoff", model: "sonnet" })).json()).ok, true)
+    assert.equal((await (await post("/api/wb-item", { month: "2026-10", item: "P9", model: "nope" })).json()).ok, false)
+    const c = await run({ text: "plan step b", model: "opus", project: "alpha", profile: { ...discuss, timeoutMinutes: 30 }, workbench: { month: "2026-10", item: "P9b", shown: "Discuss P9b" } })
+    await until((s) => s.requests.find((r) => r.id === c.id)?.status === "done")
+    const cs = await state()
+    const crow = cs.requests.find((r) => r.id === c.id)
+    assert.deepEqual([crow.model, crow.style, cs.styles[c.thread], cs.wbItems["2026-10:P9"]], ["sonnet", "handoff", "handoff", { style: "handoff", model: "sonnet" }])
+    const cgot = (await info(c.id)).raw.structured_output
+    assert.equal(cgot.mcp, false)
+    assert.match(cgot.system, /Hand off mode/)
+    assert.equal(desk.limitSeconds(desk.store.find(c.id)), 0)
+    // The page's mode switch on the item's conversation changes the item; "" goes back to the workbench's model.
+    assert.equal((await (await post("/api/style", { style: "careful", thread: c.thread })).json()).ok, true)
+    await post("/api/wb-item", { month: "2026-10", item: "P9", model: "" })
+    assert.deepEqual((await state()).wbItems["2026-10:P9"], { style: "careful" })
   })
 
   it("keeps a Hand off run untimed after switching back to Careful", async () => {

@@ -15,8 +15,9 @@ import Button9 from "./ui/button-9"
 import Collapsible1 from "./ui/collapsible-1"
 import { LabeledProgressIndicator } from "./ui/labeled-progress-indicator"
 
-export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest, wait = "", codex = null }: {
+export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest, wait = "", codex = null, bar = true }: {
   t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; index: number; latest: boolean; wait?: string; codex?: string | null
+  bar?: boolean // false: the working reply's progress bar is shown elsewhere (a workbench item's card)
 }) {
   return (
     <article data-msg={index} className="relative scroll-mt-4">
@@ -30,7 +31,7 @@ export function MessageItem({ t, r, d, now, timeoutSeconds, slots, index, latest
         <div className="w-fit max-w-full rounded-2xl rounded-tl-sm bg-muted px-3.5 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{r.text}</div>
         {r.images?.length ? <Pictures id={r.id} images={r.images} /> : null}
       </Rail>
-      <Reply t={t} r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} slots={slots} latest={latest} wait={wait} codex={codex} />
+      <Reply t={t} r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} slots={slots} latest={latest} wait={wait} codex={codex} bar={bar} />
     </article>
   )
 }
@@ -84,8 +85,8 @@ function StopButton({ r }: { r: Request }) {
   )
 }
 
-function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex }: {
-  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; latest: boolean; wait: string; codex: string | null
+function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex, bar }: {
+  t: Thread; r: Request; d?: Detail; now: number; timeoutSeconds: number; slots: number; latest: boolean; wait: string; codex: string | null; bar: boolean
 }) {
   const result = d?.result || r.result || ""
   // The list row carries only the first 600 characters; until the full reply arrives, say so.
@@ -94,7 +95,7 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex }: {
   const clamp = !latest && r.status === "done" && result.length > 1800 && !full
   let body: ReactNode = null
   if (r.status === "queued") body = <p className="flex items-center gap-2 text-sm text-muted-foreground"><Clock className="size-4" />{queuedWhy(t, r, slots, wait)}</p>
-  else if (r.status === "running") body = <Live r={r} d={d} now={now} timeoutSeconds={r.timeoutSeconds ?? timeoutSeconds} />
+  else if (r.status === "running") body = <Live r={r} d={d} now={now} timeoutSeconds={r.timeoutSeconds ?? timeoutSeconds} bar={bar} />
   else if (r.status === "cancelled") body = <p className="text-sm text-muted-foreground">Cancelled before it started.</p>
   else if (result) body = r.status === "done"
     ? (
@@ -198,27 +199,39 @@ function ReplyActions({ t, r, codex }: { t: Thread; r: Request; codex: string | 
 
 // A running reply: its steps and the text being written, then the progress card and any question/permission cards
 // last, so they sit at the bottom of the conversation where the reader already is.
-function Live({ r, d, now, timeoutSeconds }: { r: Request; d?: Detail; now: number; timeoutSeconds: number }) {
+function Live({ r, d, now, timeoutSeconds, bar }: { r: Request; d?: Detail; now: number; timeoutSeconds: number; bar: boolean }) {
   const steps = d?.steps || []
-  const last = steps.length ? steps[steps.length - 1] : r.lastStep
-  const startMs = r.startedAt ? Date.parse(r.startedAt) : now
-  const used = Math.max(0, (now - startMs) / 1000)
-  const left = Math.round((timeoutSeconds - used) / 60)
   const draft = d?.draft || ""
   return (
     <div className="flex flex-col gap-3">
       {steps.length > 0 && <Transcript steps={steps} from={d?.stepFrom || 0} live />}
       {draft && <div aria-live="off"><Markdown text={draft} draft /></div>}
-      <div className="rounded-xl bg-muted/60 px-3 py-2.5">
-        <LabeledProgressIndicator label={stepText(last)} progress={timeoutSeconds > 0 ? used / timeoutSeconds : undefined} warn={timeoutSeconds > 0 && left <= 10} />
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <Button9 label="Working" className="font-medium text-sky-700 dark:text-sky-300" />
-          <span>{r.startedAt ? `${ago(r.startedAt, now).replace(" ago", "").replace("just now", "under a minute")} so far` : "starting"}</span>
-          {timeoutSeconds > 0 && <span className={cn(left <= 10 && "font-medium text-amber-700 dark:text-amber-400")}>{left > 0 ? `${left} min left before it is stopped` : "at its time limit"}</span>}
-          {d?.stepCount ? <span>{d.stepCount} steps</span> : null}
-        </div>
-      </div>
+      {bar && <LiveBar r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} />}
       {r.asking?.length ? <AskCards asks={r.asking} /> : null}
+    </div>
+  )
+}
+
+// A working reply's progress: its latest step, how long it has run, its time left and step count. `label` names
+// the turn and `stop` adds its Stop button (a workbench item's card shows the bar this way).
+export function LiveBar({ r, d, now, timeoutSeconds, label = "Working", stop = false }: {
+  r: Request; d?: Detail; now: number; timeoutSeconds: number; label?: string; stop?: boolean
+}) {
+  const steps = d?.steps || []
+  const last = steps.length ? steps[steps.length - 1] : r.lastStep
+  const startMs = r.startedAt ? Date.parse(r.startedAt) : now
+  const used = Math.max(0, (now - startMs) / 1000)
+  const left = Math.round((timeoutSeconds - used) / 60)
+  return (
+    <div className="rounded-xl bg-muted/60 px-3 py-2.5">
+      <LabeledProgressIndicator label={stepText(last)} progress={timeoutSeconds > 0 ? used / timeoutSeconds : undefined} warn={timeoutSeconds > 0 && left <= 10} />
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <Button9 label={label} className="font-medium text-sky-700 dark:text-sky-300" />
+        <span>{r.startedAt ? `${ago(r.startedAt, now).replace(" ago", "").replace("just now", "under a minute")} so far` : "starting"}</span>
+        {timeoutSeconds > 0 && <span className={cn(left <= 10 && "font-medium text-amber-700 dark:text-amber-400")}>{left > 0 ? `${left} min left before it is stopped` : "at its time limit"}</span>}
+        {d?.stepCount ? <span>{d.stepCount} steps</span> : null}
+        {stop && <StopButton r={r} />}
+      </div>
     </div>
   )
 }

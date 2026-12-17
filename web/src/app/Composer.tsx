@@ -18,14 +18,26 @@ import Tooltip8 from "./ui/tooltip-8"
 // waiting and lists what needs you, for when you are away. Each conversation has its own (saved on the server, so the phone and
 // the computer share it); a new one starts in Careful mode, and one another conversation opens takes that conversation's mode.
 function ModeSwitch({ t, newStyle, setNewStyle }: { t: Thread | null; newStyle: "careful" | "handoff"; setNewStyle: (v: "careful" | "handoff") => void }) {
+  const who = t ? "This conversation" : "The new conversation"
+  return (
+    <ModeToggle mode={t ? t.style : newStyle} resetKey={t?.id || ""}
+      save={t ? (m) => saveStyle(m, t.id).then((res) => !!res?.ok) : (m) => { setNewStyle(m); return Promise.resolve(true) }}
+      careful={`${who} in Careful mode: it reads the rules first and asks you (question cards, live permission prompts) when a decision is yours`}
+      handoff={`${who} in Hand off mode: same care and safety rules, but it never waits for you; it makes the cautious choice, skips anything that needs your yes, and lists both at the end. Conversations it opens are in Hand off mode too`} />
+  )
+}
+
+// The Careful / Hand off switch itself: shows the saved mode, or the one just picked until the save is answered.
+export function ModeToggle({ mode: saved, resetKey, save, careful, handoff }: {
+  mode: "careful" | "handoff"; resetKey: string; save: (m: "careful" | "handoff") => Promise<boolean>; careful: string; handoff: string
+}) {
   const [pending, setPending] = useState<"careful" | "handoff" | null>(null)
-  const mode = t ? pending ?? t.style : newStyle
-  useEffect(() => { setPending(null) }, [t?.id, t?.style])
+  const mode = pending ?? saved
+  useEffect(() => { setPending(null) }, [resetKey, saved])
   const pick = (m: "careful" | "handoff") => {
     if (m === mode) return
-    if (!t) { setNewStyle(m); return }
     setPending(m)
-    void saveStyle(m, t.id).then((res) => { if (!res?.ok) setPending(null) })
+    void save(m).then((ok) => { if (!ok) setPending(null) })
   }
   const opt = (m: "careful" | "handoff", label: string, title: string) => (
     <button type="button" role="radio" aria-checked={mode === m} title={title} onClick={() => pick(m)}
@@ -36,15 +48,15 @@ function ModeSwitch({ t, newStyle, setNewStyle }: { t: Thread | null; newStyle: 
   )
   return (
     <div role="radiogroup" aria-label="How it works with you" className="inline-flex items-center gap-0.5 rounded-full border bg-muted/60 p-0.5">
-      {opt("careful", "Careful mode", `${t ? "This conversation" : "The new conversation"} in Careful mode: it reads the rules first and asks you (question cards, live permission prompts) when a decision is yours`)}
-      {opt("handoff", "Hand off mode", `${t ? "This conversation" : "The new conversation"} in Hand off mode: same care and safety rules, but it never waits for you; it makes the cautious choice, skips anything that needs your yes, and lists both at the end. Conversations it opens are in Hand off mode too`)}
+      {opt("careful", "Careful mode", careful)}
+      {opt("handoff", "Hand off mode", handoff)}
     </div>
   )
 }
 
 // Auto Codex: while Claude is at its usage limit, Codex takes over the stopped reply and answers new messages (not
 // workbench items). On by default; saved on the server. Shown only when Codex is set up.
-function AutoCodexSwitch({ state }: { state: State }) {
+export function AutoCodexSwitch({ state }: { state: State }) {
   const [pending, setPending] = useState<boolean | null>(null)
   const on = pending ?? state.autoCodex
   useEffect(() => { setPending(null) }, [state.autoCodex])

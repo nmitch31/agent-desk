@@ -99,6 +99,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/review": (b) => desk.review(b),
     "/api/overflow": (b) => desk.overflow({ id: b.id }),
     "/api/handover": (b) => desk.handover(b),
+    "/api/wb-item": (b) => desk.setItem({ month: b.month, item: b.item, ...(b.style !== undefined ? { style: String(b.style) } : {}), ...(b.model !== undefined ? { model: String(b.model) } : {}) }),
     "/api/autocodex": (b) => desk.setAutoCodex(b.on !== false),
     "/api/answer": (b) => desk.answer(b),
     "/api/upload": (b) => desk.uploadOnly(b),
