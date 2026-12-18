@@ -241,6 +241,7 @@ It sends `X-Desk-Runner: <token>`, where the token is in `data/runner-token` (ma
 | Call | What it does |
 |---|---|
 | `POST /api/run` `{text, model, project, thread, profile, title, workbench, images}` | Queues a Claude message under the profile's own rules; `thread` resumes that conversation (or names a new one). `images` names pictures the page uploaded (`POST /api/upload`), sent with the message. |
+| `POST /api/run` with `profile: {"kind": "chat"}` | A normal turn in a workbench item's conversation (needs `workbench {month, item}` and the project): no profile, so the desk's own system prompt, permission mode, tools, permission prompts and question cards, as a message typed on the page. It runs in the item's mode, on the item's model, else `model`, else the desk's chosen model; Auto Codex takes it over at Claude's limit like any message, and `GET /api/run/<id>` follows the takeover. |
 | `GET /api/run/<id>` | Its status, error, context size and the last turn's result fields (`structured_output`, `is_error`, `api_error_status`, ...). |
 | `POST /api/run/stop` `{id}` | Stops it. |
 | `POST /api/workbench/register` `{url, token, month, label, project}` | A workbench on `127.0.0.1` checks in (every few seconds); the page then lists its items and passes its button clicks through `/api/workbench/choose`. |

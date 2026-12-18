@@ -311,7 +311,7 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
     } finally { setSending(false) }
   }
   const label = working
-    ? `Add to the working ${working.run?.kind || "turn"}: it reads this after its current step`
+    ? `Add to the working ${working.run?.kind && working.run.kind !== "chat" ? working.run.kind : "reply"}: it reads this after its current step`
     : routes ? `Message ${step}: ask, plan, or tell it what to do`
     : waiting ? `Discuss ${step}, or describe what to adjust` : `Discuss ${step}: research and plan only, nothing changes`
   return (

@@ -617,6 +617,21 @@ describe("desk end to end with a fake claude", () => {
     assert.equal((await (await post("/api/style", { style: "careful", thread: c.thread })).json()).ok, true)
     await post("/api/wb-item", { month: "2026-10", item: "P9", model: "" })
     assert.deepEqual((await state()).wbItems["2026-10:P9"], { style: "careful" })
+
+    // A "chat" turn is a normal desk message in the item's conversation (the user, 2026-12-17): no profile, the desk's
+    // own rules and tools, the item's mode and model; the runner follows it like any run.
+    assert.match((await run({ text: "x", model: "opus", project: "alpha", profile: { kind: "chat" } })).message, /belongs to a workbench item/)
+    await post("/api/wb-item", { month: "2026-10", item: "P9", model: "haiku" })
+    const d = await run({ text: "item context\n\nmake the button blue", model: "opus", project: "alpha", thread: c.thread, profile: { kind: "chat" }, workbench: { month: "2026-10", item: "P9b", shown: "make the button blue" } })
+    assert.equal(d.thread, c.thread)
+    await until((s) => s.requests.find((r) => r.id === d.id)?.status === "done")
+    const drow = (await state()).requests.find((r) => r.id === d.id)
+    assert.deepEqual([drow.text, drow.model, drow.run, drow.style], ["make the button blue", "haiku", { kind: "chat", readOnly: false }, undefined])
+    const dr = desk.store.find(d.id)
+    assert.deepEqual([!!dr.profile, dr.chat, dr.project], [false, true, "alpha"])
+    const dargs = desk.args(dr)
+    assert.ok(dargs.includes("--append-system-prompt") && dargs.includes(desk.config.permissionMode))
+    assert.equal((await info(d.id)).status, "done")
   })
 
   it("keeps a Hand off run untimed after switching back to Careful", async () => {

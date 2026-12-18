@@ -325,7 +325,7 @@ export class Desk {
   reroute(r) {
     if (this.providerOf(r) !== "claude" || !this.autoCodex()) return
     const workbench = this.store.state.meta[r.thread]?.workbench
-    if ((workbench || r.profile) && !this.workbenchCodex(r)) return
+    if ((workbench || r.profile) && !r.chat && !this.workbenchCodex(r)) return
     const until = this.limitUntil()
     if (!until) return
     this.store.update(r.id, { switched: { from: r.model, until }, model: this.config.codexModel, provider: "openai" })
@@ -381,6 +381,10 @@ export class Desk {
     // A workbench item's own model and mode, picked on the page (the user, 2026-12-17), win over the workbench's default.
     const item = workbench && typeof workbench === "object" ? this.store.state.wbItems?.[wbKey(workbench)] : null
     const chosen = item?.model && this.models[item.model]?.provider === "claude" ? item.model : ""
+    // A "chat" turn (the user, 2026-12-17: an item's conversation is a normal conversation of its project): no profile,
+    // the desk's own rules, tools, permission prompts and question cards, as any message typed on the page; the
+    // item's mode and model, else the model asked for, else the desk's chosen model.
+    if (profile && typeof profile === "object" && profile.kind === "chat") return this.chat({ body, thread, project, model: chosen || (this.models[model] ? model : this.chosenModel()), title, workbench, images, away: item?.style === "handoff" })
     const pick = chosen || (this.models[model] && this.models[model].provider === "claude" ? model : "")
     if (!pick) return { ok: false, message: `Unknown Claude model: ${model}` }
     const away = item?.style === "handoff"
@@ -401,6 +405,27 @@ export class Desk {
     }
     const shown = String(workbench?.shown || "").trim() // what the page shows as "You" (the full prompt stays in the run)
     this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown: short(shown, 4000) } : {}), ...(pics.list.length ? { images: pics.list } : {}), model: pick, provider: "claude", at: now(), status: "queued", profile: clean.profile, ...(away ? { style: "handoff" } : {}), ...(proj ? { project: proj.id } : {}) })
+    this.pump()
+    return { ok: true, id, thread: threadId }
+  }
+
+  chat({ body, thread, project, model, title, workbench, images, away }) {
+    if (!workbench || typeof workbench !== "object" || !wbKey(workbench)) return { ok: false, message: "A chat turn belongs to a workbench item: send workbench {month, item}." }
+    const pics = this.uploadedImages(images)
+    if (pics.error) return { ok: false, message: pics.error }
+    const proj = this.project(String(project || ""))
+    if (!proj) return { ok: false, message: `Project ${project} is not in projects.json.` }
+    if (proj.missing) return { ok: false, message: `The folder for ${proj.name} was not found: ${proj.path}` }
+    const threadId = /^[0-9a-f-]{36}$/i.test(String(thread || "")) ? String(thread) : randomUUID()
+    const items = this.store.thread(threadId)
+    if (items.length && (items[0].project || "") !== proj.id) return { ok: false, message: "That conversation belongs to another project." }
+    const s = this.store.state
+    if (s.archived[threadId]) delete s.archived[threadId]
+    if (title && !s.titles[threadId]) s.titles[threadId] = String(title).replace(/\s+/g, " ").trim().slice(0, 160)
+    s.meta[threadId] = { ...s.meta[threadId], workbench: { month: String(workbench.month || ""), item: String(workbench.item || "") } }
+    const id = randomBytes(6).toString("hex")
+    const shown = String(workbench.shown || "").trim()
+    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown: short(shown, 4000) } : {}), ...(pics.list.length ? { images: pics.list } : {}), model, provider: this.models[model].provider, at: now(), status: "queued", chat: true, ...(away ? { style: "handoff" } : {}), project: proj.id })
     this.pump()
     return { ok: true, id, thread: threadId }
   }
@@ -436,7 +461,7 @@ export class Desk {
     if (!r.limited) return { ok: false, message: "That reply was not stopped by the Claude usage limit." }
     if (r.overflowed) return { ok: false, message: "Codex already took that one over." }
     const workbench = this.workbenchCodex(r)
-    if (this.store.state.meta[r.thread]?.workbench && (!workbench || !auto)) return { ok: false, message: "This Workbench run cannot be taken over here. Use its item card." }
+    if (this.store.state.meta[r.thread]?.workbench && !r.chat && (!workbench || !auto)) return { ok: false, message: "This Workbench run cannot be taken over here. Use its item card." }
     const items = this.store.thread(r.thread)
     if (items.some((x) => x.status === "running")) return { ok: false, message: "This conversation already has a message working." }
     const asked = [r.text, ...(r.steers || []).map((s) => s.text)].join("\n\n(Added while it worked:)\n")
@@ -446,7 +471,7 @@ export class Desk {
     r.overflowed = nid
     this.store.insertAfter(r.id, { id: nid, thread: r.thread, text, shown: `${auto ? "Codex took over automatically" : "Continue with Codex"} (Claude hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
       ...(auto ? { auto: true } : {}), ...(workbench ? { profile: r.profile, images: [...(r.images || []), ...(r.steers || []).flatMap((s) => s.images || [])] } : {}),
-      model, provider: "openai", at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.project ? { project: r.project } : {}) })
+      model, provider: "openai", at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.chat ? { chat: true } : {}), ...(r.project ? { project: r.project } : {}) })
     this.pump()
     return { ok: true, id: nid, thread: r.thread, message: "Codex is taking it over." }
   }
@@ -454,7 +479,7 @@ export class Desk {
   // A run's outcome for the program that started it: its status, error, and the last turn's own result fields.
   runInfo(id) {
     const original = this.store.find(id)
-    const r = original?.profile && original.overflowed ? this.store.find(original.overflowed) || original : original
+    const r = (original?.profile || original?.chat) && original.overflowed ? this.store.find(original.overflowed) || original : original
     if (!r) return { ok: false, message: "Unknown run." }
     const done = !isActive(r)
     const raw = done ? readProgress(this.store.runFile(r.id)).result?.raw || null : null
@@ -552,7 +577,7 @@ export class Desk {
 
   stop(id) {
     let r = this.store.find(id)
-    if (r?.profile && r.overflowed) { r = this.store.find(r.overflowed) || r; id = r.id }
+    if ((r?.profile || r?.chat) && r.overflowed) { r = this.store.find(r.overflowed) || r; id = r.id }
     if (!r || !isActive(r)) return { ok: false, message: "That message is not queued or running." }
     if (r.status === "queued") {
       this.store.update(id, { status: "cancelled", finishedAt: now() })
@@ -1006,7 +1031,7 @@ export class Desk {
       this.store.save()
       // (a stopped handover is not taken over: its button comes back, and Codex can write it)
       if (r.kind !== "handover" && this.autoCodex() &&
-          (this.workbenchCodex(r) || (!r.profile && !this.store.state.meta[r.thread]?.workbench))) this.overflow({ id: r.id, auto: true })
+          (this.workbenchCodex(r) || (!r.profile && (r.chat || !this.store.state.meta[r.thread]?.workbench)))) this.overflow({ id: r.id, auto: true })
     } else if (!openai && status === "done" && this.store.state.claudeLimit) {
       delete this.store.state.claudeLimit
       this.store.save()
@@ -1286,6 +1311,7 @@ export class Desk {
     const row = { ...r, pid: undefined, session: undefined, shown: undefined, profile: undefined, cwd: undefined, structuredOutput: undefined }
     if (r.shown) row.text = r.shown
     if (r.profile) row.run = { kind: r.profile.kind, readOnly: r.profile.readOnly }
+    else if (r.chat) row.run = { kind: "chat", readOnly: false }
     return row
   }
 
