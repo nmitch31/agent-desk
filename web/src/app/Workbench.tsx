@@ -79,14 +79,6 @@ function FamilyRow({ f, selected, onPick }: { f: WbFamily; selected: boolean; on
 }
 
 // ── the item ────────────────────────────────────────────────────────────────────────────────────
-// Where the item's card sits (the user is trying both, 2026-12-17): "dock" = right above the message box, folding to
-// one line; "stream" = at the end of the conversation, under the newest turn. Saved in this browser.
-type CardAt = "dock" | "stream"
-const CARD_AT_KEY = "desk-wb-card-at"
-function useCardAt(): [CardAt, (v: CardAt) => void] {
-  const [at, setAt] = useState<CardAt>(() => { try { return localStorage.getItem(CARD_AT_KEY) === "stream" ? "stream" : "dock" } catch { return "dock" } })
-  return [at, (v) => { setAt(v); try { localStorage.setItem(CARD_AT_KEY, v) } catch { /* private window */ } }]
-}
 
 const TURN: Record<string, string> = { implement: "Implementing", adjust: "Adjusting", discuss: "Discussing", log: "Writing the log entry", review: "Second opinion" }
 
@@ -111,7 +103,6 @@ export function WorkbenchItem({ wb, root, thread, threads, state, now, onBack }:
   const [count, setCount] = useState(12)
   const details = useDetails(joined, count)
   const working = joined?.items.find((r) => r.status === "running")
-  const [cardAt, setCardAt] = useCardAt()
   // The card folds to its one line while a turn works (its progress shows there) and opens again when it's done.
   const [cardOpen, setCardOpen] = useState(!working)
   const workingId = working?.id || ""
@@ -126,7 +117,7 @@ export function WorkbenchItem({ wb, root, thread, threads, state, now, onBack }:
   const step = cur?.id || want?.id || root
   const shell = (
     <CardShell cur={cur} waiting={!!(cur?.waiting && waiting)} working={working} d={working ? details[working.id] : undefined} now={now}
-      timeoutSeconds={working?.timeoutSeconds ?? state.timeoutSeconds} open={cardOpen} setOpen={setCardOpen} docked={cardAt === "dock"}>
+      timeoutSeconds={working?.timeoutSeconds ?? state.timeoutSeconds} open={cardOpen} setOpen={setCardOpen}>
       {card}
     </CardShell>
   )
@@ -146,36 +137,26 @@ export function WorkbenchItem({ wb, root, thread, threads, state, now, onBack }:
             {fam.steps.length > 1 && <span>{fam.steps.length} steps · {fam.done} done</span>}
             {thread && thread.usage.ctx > 0 && <span title="How much the item's conversation holds; past 150k tokens its next turn starts a new conversation (part 2)">conversation {Math.round(thread.usage.ctx / 1000)}k tokens</span>}
             {thread && thread.usage.cost > 0 && <span title="At API list prices; on a subscription nothing is billed per token">usage ${thread.usage.cost.toFixed(2)}</span>}
-            <span role="radiogroup" aria-label="Where the card sits" className="ml-auto inline-flex items-center gap-0.5 rounded-full border bg-muted/60 p-0.5">
-              {(["dock", "stream"] as const).map((v) => (
-                <button key={v} type="button" role="radio" aria-checked={cardAt === v} onClick={() => setCardAt(v)}
-                  title={v === "dock" ? "The card sits right above the message box and folds to one line" : "The card sits at the end of the conversation, under the newest turn"}
-                  className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", cardAt === v ? "bg-background text-foreground shadow-xs" : "hover:text-foreground")}>
-                  {v === "dock" ? "Card above the box" : "Card in the stream"}
-                </button>
-              ))}
-            </span>
           </div>
         </header>
         <Notes wb={wb} />
         <ItemThread parts={parts} joined={joined} details={details} count={count} setCount={setCount} state={state} now={now}
-          bottom={cardAt === "stream" ? shell : null} />
-        {cardAt === "dock" && <div className="shrink-0 border-t px-3 pt-2 sm:px-5"><div className="mx-auto w-full max-w-[860px]">{shell}</div></div>}
-        <ItemComposer root={root} month={month} state={state} step={step} waiting={!!(cur?.waiting && waiting)} visual={!!waiting?.visual} busy={!!wb.busy} thread={thread} discussing={wb.discussing.includes(step)} planning={!!wb.planning?.includes(step)} />
+          bottom={shell} />
+        <ItemComposer root={root} month={month} state={state} step={step} routes={!!wb.say_routes} waiting={!!(cur?.waiting && waiting)} visual={!!waiting?.visual} busy={!!wb.busy} thread={thread} discussing={wb.discussing.includes(step)} planning={!!wb.planning?.includes(step)} />
       </div>
     </section>
   )
 }
 
-// The card's frame: one line naming the step (click to fold or open), the working turn's progress bar with its Stop
-// button, then the card itself. Docked above the message box, an open card scrolls inside a capped height.
-function CardShell({ cur, waiting, working, d, now, timeoutSeconds, open, setOpen, docked, children }: {
+// The card's frame, at the end of the conversation under the newest turn (it scrolls with it): one line naming the
+// step (click to fold or open), the working turn's progress bar with its Stop button, then the card itself.
+function CardShell({ cur, waiting, working, d, now, timeoutSeconds, open, setOpen, children }: {
   cur: WbCurrent | null; waiting: boolean; working: Request | undefined; d: Detail | undefined; now: number; timeoutSeconds: number
-  open: boolean; setOpen: (v: boolean) => void; docked: boolean; children: ReactNode
+  open: boolean; setOpen: (v: boolean) => void; children: ReactNode
 }) {
   const turn = working ? `${TURN[working.run?.kind || ""] || "Working"}${working.provider === "openai" ? " (Codex)" : ""}` : ""
   return (
-    <div className={cn("rounded-2xl border bg-card shadow-xs", docked ? "mb-2" : "mt-1 mb-4")}>
+    <div className={"mt-1 mb-4 rounded-2xl border bg-card shadow-xs"}>
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
         className="flex w-full items-center gap-2 px-4 py-2 text-left text-[13px]">
         {open ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" /> : <ChevronUp className="size-4 shrink-0 text-muted-foreground" />}
@@ -188,7 +169,7 @@ function CardShell({ cur, waiting, working, d, now, timeoutSeconds, open, setOpe
         <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{open ? "Fold" : "Open the card"}</span>
       </button>
       {working && <div className="px-3 pb-2"><LiveBar r={working} d={d} now={now} timeoutSeconds={timeoutSeconds} label={turn} stop /></div>}
-      {open && <div className={cn("px-4 pb-4", docked && "wm-scroll max-h-[45vh] overflow-y-auto")}>{children}</div>}
+      {open && <div className="px-4 pb-4">{children}</div>}
     </div>
   )
 }
@@ -238,7 +219,7 @@ function itemParts(fam: WbFamily | undefined, month: string, current: Thread | u
 }
 
 // The item's desk conversations (all its parts), newest at the bottom and followed there like any conversation;
-// in "card in the stream" mode the card comes last, under the newest turn.
+// the card comes last, under the newest turn.
 function ItemThread({ parts, joined, details, count, setCount, state, now, bottom }: {
   parts: Thread[]; joined: Thread | undefined; details: Record<string, Detail>; count: number; setCount: (n: number) => void
   state: State; now: number; bottom: ReactNode
@@ -291,8 +272,8 @@ function ItemThread({ parts, joined, details, count, setCount, state, now, botto
 
 // Discuss (no changes), Adjust (a fix commit on a change waiting for your check), or, while a turn works, add to it.
 // Under the box, the item's own settings, as in any conversation: Careful / Hand off, Auto Codex and the model.
-function ItemComposer({ root, month, state, step, waiting, visual, busy, thread, discussing, planning }: {
-  root: string; month: string; state: State; step: string; waiting: boolean; visual: boolean; busy: boolean; thread: Thread | undefined; discussing: boolean; planning: boolean
+function ItemComposer({ root, month, state, step, routes, waiting, visual, busy, thread, discussing, planning }: {
+  root: string; month: string; state: State; step: string; routes: boolean; waiting: boolean; visual: boolean; busy: boolean; thread: Thread | undefined; discussing: boolean; planning: boolean
 }) {
   const key = `desk-wb-draft:${root}`
   const item = state.wbItems?.[`${month}:${root}`]
@@ -331,6 +312,7 @@ function ItemComposer({ root, month, state, step, waiting, visual, busy, thread,
   }
   const label = working
     ? `Add to the working ${working.run?.kind || "turn"}: it reads this after its current step`
+    : routes ? `Message ${step}: ask, plan, or tell it what to do`
     : waiting ? `Discuss ${step}, or describe what to adjust` : `Discuss ${step}: research and plan only, nothing changes`
   return (
     <form onSubmit={(e) => { e.preventDefault(); void go(working ? "steer" : "say") }}
@@ -354,6 +336,7 @@ function ItemComposer({ root, month, state, step, waiting, visual, busy, thread,
         onDragOver={(e) => { if ([...e.dataTransfer.items].some((x) => x.kind === "file")) e.preventDefault() }}
         onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]) } }}
         placeholder={working ? "Correct it, add a detail, or change the plan while it works."
+          : routes ? (waiting ? "Ask about it, or say what should change: it makes the change when you tell it to." : "Ask, plan, or tell it to go ahead: it works out which you mean.")
           : waiting ? (visual ? "Ask about it, or say what should change, e.g. 'Make the buttons smaller on a phone.'" : "Ask about it, or say what's wrong.")
           : "Ask about the plan, change it, or tell it something to remember."}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(working ? "steer" : "say") } }} />
@@ -376,6 +359,9 @@ function ItemComposer({ root, month, state, step, waiting, visual, busy, thread,
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {working ? (
             <Button type="submit" disabled={!text.trim() || sending} className="rounded-full px-4">Send now</Button>
+          ) : routes ? (
+            <Button type="submit" disabled={!text.trim() || sending} className="rounded-full px-4"
+              title="The agent reads your message like any conversation: a question or plan gets an answer (and an updated plan); telling it to do the work or change it starts that">Send</Button>
           ) : (<>
             {waiting && (
               <Button type="button" variant="outline" disabled={!text.trim() || sending || busy} className="rounded-full px-4"
@@ -522,7 +508,7 @@ function ItemCard({ i, wb }: { i: WbCurrent; wb: WbState }) {
           </div>
           <p className="mt-1.5 text-xs text-muted-foreground">
             {i.needs_plan ? (i.planning ? <><b>A plan is being made for this step</b> (started automatically, in the conversation below); Implement appears once the plan is a website change.</>
-              : <><b>No plan yet</b>: the workbench plans it by itself when you open it or approve the step before it, or tell the agent in Discuss below what this step should do. Implement appears once the plan is a website change.</>)
+              : <><b>No plan yet</b>: the workbench plans it by itself when you open it or approve the step before it, or tell the agent below what this step should do. Implement appears once the plan is a website change.</>)
               : code ? "Implement makes the change on dev, in the conversation below (you can add to it while it works); you then approve it here."
               : "Click “Implemented successfully” once you've done it: it's marked Done in your Priorities tab."} Skip = not right now: it stays in your list.{!i.needs_plan && " To change the plan first, discuss it in the box below."}
           </p>
@@ -615,7 +601,7 @@ function WaitingCard({ w, cur, wb }: { w: WbWaiting; cur: WbCurrent; wb: WbState
         {!w.later && <Btn tone="ghost" disabled={busy} onClick={() => void wbChoose(w.id, "later")}>Check it later</Btn>}
         <Btn tone="ghost" disabled={busy} onClick={() => void wbChoose(w.id, "next")}>Add a step</Btn>
       </div>
-      <p className="mt-1.5 text-xs text-muted-foreground">To change anything about it (a fix or not), describe it in the box below and click <b>Adjust</b>: the agent makes one follow-up commit in this conversation. Discuss only plans, it never changes the site.</p>
+      <p className="mt-1.5 text-xs text-muted-foreground">{wb.say_routes ? <>To change anything about it, say so in the box below: the agent makes one follow-up commit in this conversation. A question just gets an answer.</> : <>To change anything about it (a fix or not), describe it in the box below and click <b>Adjust</b>: the agent makes one follow-up commit in this conversation. Discuss only plans, it never changes the site.</>}</p>
     </div>
   )
 }

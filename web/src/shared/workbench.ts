@@ -37,6 +37,7 @@ export interface WbState {
   busy: string | null; error: string | null; finished: boolean; log: WbLog[]; index: WbIndex[]
   notice?: string | null; error_note?: string | null; pause_note?: string | null; stale?: boolean; desk_error?: string | null
   threads: Record<string, string> // item root -> its desk conversation
+  say_routes?: boolean // the workbench decides what a typed message means (plan, implement, adjust): one Send button
 }
 
 // Polls the workbench while the desk says one is running: every 2 s (busy or not; its own runs show in the desk's
