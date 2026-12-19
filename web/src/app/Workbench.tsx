@@ -92,10 +92,15 @@ export function WorkbenchItem({ wb, root, thread, threads, state, now, onBack }:
   // first unfinished step, else the last step), as clicking it in the old side list did.
   const cur = wb.current?.root === root ? wb.current : null
   const want = fam ? (fam.steps.find((s) => wb.waiting.some((w) => w.id === s.id)) || fam.steps.find((s) => s.own_group !== "done") || fam.steps[fam.steps.length - 1]) : null
+  // Also move on when the current step is finished and a later one is still open (2026-12-18: P16g was approved in its
+  // conversation, the workbench kept it current, so P16h's Implement never showed). Once per step, so picking a done
+  // step from the card's step list stays put.
+  const isDone = (id: string) => fam?.steps.find((s) => s.id === id)?.own_group === "done" && !wb.waiting.some((w) => w.id === id)
+  const moveOn = !!cur && !!want && cur.id !== want.id && isDone(cur.id) && !isDone(want.id)
   const asked = useRef("")
   useEffect(() => {
-    if (!cur && want && !wb.busy && asked.current !== want.id) { asked.current = want.id; void wbChoose(want.id, "select") }
-  }, [cur, want, wb.busy])
+    if ((!cur || moveOn) && want && !wb.busy && asked.current !== want.id) { asked.current = want.id; void wbChoose(want.id, "select") }
+  }, [cur, want, moveOn, wb.busy])
   const waiting = cur ? wb.waiting.find((w) => w.id === cur.id) : undefined
 
   // One list across the item's parts (each message keeps its own part's conversation), loaded and paged as one.
