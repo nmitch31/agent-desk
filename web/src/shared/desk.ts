@@ -102,6 +102,7 @@ export interface State {
   archived: Record<string, string>
   models: Record<string, string> // alias -> label, e.g. opus -> "Opus 5.5"
   providers: Record<string, "claude" | "openai"> // alias -> which CLI runs it
+  threadModels: Record<string, string>
   chosenModel: string
   styles: Record<string, "careful" | "handoff"> // each conversation's Careful / Hand off mode
   wbItems: Record<string, { style?: "careful" | "handoff"; model?: string }> // each workbench item's own mode and model, by "<month>:<item>"

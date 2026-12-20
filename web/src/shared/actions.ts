@@ -37,7 +37,7 @@ export const answerPermission = (id: string, allow: boolean, reason = "") => act
 export const saveStyle = (style: "careful" | "handoff", thread: string) => act("/api/style", { style, thread })
 // A workbench item's own mode or model (its next turns use them; model "" = the workbench's default).
 export const saveWbItem = (month: string, item: string, patch: { style?: "careful" | "handoff"; model?: string }) => act("/api/wb-item", { month, item, ...patch })
-export const saveModel = (model: string) => act("/api/model", { model })
+export const saveModel = (thread: string, model: string) => act("/api/model", { thread, model })
 export const saveTitle = (thread: string, title: string) => act("/api/title", { thread, title })
 export const openFile = (path: string, base: string) => act("/api/open", { path, base })
 export const markNeedsDone =(id: string) => act("/api/needs-done", { id })

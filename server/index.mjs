@@ -104,7 +104,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/answer": (b) => desk.answer(b),
     "/api/upload": (b) => desk.uploadOnly(b),
     "/api/title": (b) => desk.setTitle(String(b.thread || ""), b.title),
-    "/api/model": (b) => desk.setModel(String(b.model || "")),
+    "/api/model": (b) => desk.setModel({ thread: String(b.thread || ""), model: String(b.model || "") }),
     "/api/style": (b) => desk.setStyle({ style: String(b.style || ""), thread: String(b.thread || "") }),
     "/api/needs-done": (b) => desk.needsDone(String(b.id || "")),
     "/api/archive": (b) => desk.archive(String(b.thread || ""), b.archived !== false),

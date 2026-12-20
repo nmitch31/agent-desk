@@ -187,7 +187,12 @@ export default function App() {
     )
   }
 
-  const model = modelPick ?? state.chosenModel
+  const model = (t ? state.threadModels?.[t.id] : modelPick) ?? state.chosenModel
+  const pickModel = (id: string) => {
+    if (t) return saveModel(t.id, id)
+    setModelPick(id)
+    return { ok: true }
+  }
   // A new conversation starts in the project picked for it; with the list filtered to one project, that one.
   const project = state.projects.some((p) => p.id === newProject) ? newProject : ""
   const send = async (override?: string) => {
@@ -216,7 +221,8 @@ export default function App() {
         const want = arg.toLowerCase()
         const id = Object.keys(state.models).find((k) => k.toLowerCase() === want) || Object.keys(state.models).find((k) => want && state.models[k].toLowerCase().includes(want))
         if (!id) { showFlash(`Models: ${Object.keys(state.models).join(", ")}`); return }
-        setModelPick(id); void saveModel(id); done(); showFlash(`Model: ${state.models[id]}`); return
+        if ((await pickModel(id))?.ok) { done(); showFlash(`Model: ${state.models[id]}`) }
+        return
       }
       if (cmd[1] === "rename") {
         if (!t) { showFlash("Rename works in a conversation."); return }
@@ -228,21 +234,21 @@ export default function App() {
     }
     setSending(true)
     try {
-      const res = await sendMessage(body, model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })), newStyle)
+      const res = await sendMessage(body, t && !t.workbench ? "" : model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })), newStyle)
       if (!res?.ok) return
       done()
       for (const p of pics) URL.revokeObjectURL(p.url)
       setPics([])
-      if (res.thread) { setCurrent(res.thread); setPane("convo"); history.replaceState(null, "", `${location.pathname}#${res.thread}`) }
+      if (res.thread) { if (!t) setModelPick(null); setCurrent(res.thread); setPane("convo"); history.replaceState(null, "", `${location.pathname}#${res.thread}`) }
       showFlash("Sent. It starts within a second.")
     } finally { setSending(false) }
   }
   const composer = (
-    <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={setModelPick} project={project} setProject={setNewProject} newStyle={newStyle} setNewStyle={setNewStyle}
+    <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={pickModel} project={project} setProject={setNewProject} newStyle={newStyle} setNewStyle={setNewStyle}
       flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
       onStart={() => void send(startOf(state, project))} onEnd={() => t && void send(endOf(state, t.project))} />
   )
-  const startNew = () => { select(null); setNewStyle("careful"); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
+  const startNew = () => { select(null); setModelPick(null); setNewStyle("careful"); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
 
   return (
     <TooltipProvider delay={300}>

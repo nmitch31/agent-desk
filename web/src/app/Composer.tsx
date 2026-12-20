@@ -5,7 +5,7 @@ import { Archive, ArchiveRestore, ArrowUp, Flag, ImagePlus, Keyboard, Play, Shie
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { local, type State, type Thread } from "@/shared/desk"
-import { archive, flash as showFlash, saveAutoCodex, saveModel, saveStyle } from "@/shared/actions"
+import { archive, flash as showFlash, saveAutoCodex, saveStyle } from "@/shared/actions"
 import { cn } from "@/lib/utils"
 import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
 import { endOf, lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
@@ -232,8 +232,8 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
         )}
         {!t?.workbench && <ModeSwitch t={t} newStyle={newStyle} setNewStyle={setNewStyle} />}
         <AutoCodexSwitch state={state} />
-        <Select10 label="Model" value={model} onValueChange={(v) => { setModel(v); void saveModel(v) }}
-          groups={modelOptions(state.models, state.providers)} title="Saved on the server, so every browser sends the same model. You can change it between messages of one conversation." />
+        <Select10 label="Model" value={model} onValueChange={setModel}
+          groups={modelOptions(state.models, state.providers)} title="Applies only to this conversation. You can change it between messages." />
         <input ref={fileRef} type="file" accept={PIC_TYPES.join(",")} multiple hidden
           onChange={(e) => { void addFiles([...(e.target.files || [])]); e.target.value = "" }} />
         <Button type="button" variant="outline" size="xs" className="gap-1 rounded-full" disabled={pics.length >= PIC_COUNT}

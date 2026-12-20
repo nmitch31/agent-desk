@@ -269,7 +269,7 @@ export class Desk {
     if (!body && !pics.list.length) return { ok: false, message: "Type a message first." }
     if (!body) body = pics.list.length === 1 ? "Look at the attached image." : "Look at the attached images."
     if (body.length > (from ? 40000 : 20000)) return { ok: false, message: `That message is over ${from ? "40,000" : "20,000"} characters.` }
-    const pick = this.models[model] ? model : this.chosenModel()
+    const pick = this.models[model] ? model : this.threadModel(thread || from?.thread)
     if (thread && !this.store.thread(thread).length) return { ok: false, message: "That conversation no longer exists." }
     // A message to a conversation whose Claude reply is still working goes straight into that run, as typing into the
     // terminal mid-run does: it reads it after its current step. A different model, or Codex, waits its turn instead.
@@ -296,7 +296,7 @@ export class Desk {
     const saved = this.saveImages(id, pics.list)
     // Careful / Hand off belongs to the conversation (the user, 2026-12-16). A new one takes the mode picked on the page
     // (Careful unless Hand off was picked), or, when another conversation opened it, that conversation's mode.
-    if (!thread) this.store.state.meta[threadId] = { ...this.store.state.meta[threadId], style: from?.thread ? this.threadStyle(from.thread) : style === "handoff" ? "handoff" : "careful" }
+    if (!thread) this.store.state.meta[threadId] = { ...this.store.state.meta[threadId], model: pick, style: from?.thread ? this.threadStyle(from.thread) : style === "handoff" ? "handoff" : "careful" }
     const away = this.threadStyle(threadId) === "handoff"
     this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(away ? { style: "handoff" } : {}), ...(where ? { project: where } : {}), ...(from ? { sentFrom: from } : {}) })
     this.pump()
@@ -365,7 +365,7 @@ export class Desk {
       status: "done", model: r.model, provider: this.providerOf(r), modelLabel: r.modelLabel, at: now(), finishedAt: now(), from: old,
       ...(r.project ? { project: r.project } : {}) })
     s.titles[fresh] = short(`${title.replace(/ \(continued\)$/, "")} (continued)`, 160)
-    s.meta[fresh] = { ...s.meta[fresh], handoverFrom: old, style: this.threadStyle(old) }
+    s.meta[fresh] = { ...s.meta[fresh], handoverFrom: old, model: this.threadModel(old), style: this.threadStyle(old) }
     s.meta[old] = { ...s.meta[old], handoverTo: fresh }
     s.archived[old] = now()
     this.store.save()
@@ -647,9 +647,23 @@ export class Desk {
     return { ok: true, ...(message ? { message } : {}) }
   }
 
-  setModel(model) {
-    if (!this.models[model]) return { ok: false, message: "Unknown model." }
-    this.store.state.model = model
+  threadModel(thread) {
+    if (!thread) return this.chosenModel()
+    const meta = this.store.state.meta[thread]
+    if (meta?.workbench) return this.store.state.wbItems?.[wbKey(meta.workbench)]?.model || this.chosenModel()
+    if (Object.hasOwn(this.models, meta?.model)) return meta.model
+    // Older conversations have no saved pick. Ignore reviews and takeovers.
+    const last = this.store.thread(thread).findLast((r) => !r.kind && !r.profile)
+    const pick = last?.switched?.from || last?.model
+    return Object.hasOwn(this.models, pick) ? pick : this.chosenModel()
+  }
+
+  setModel({ thread, model }) {
+    if (!Object.hasOwn(this.models, model)) return { ok: false, message: "Unknown model." }
+    if (!thread || !this.store.thread(thread).length) return { ok: false, message: "Pick a conversation first." }
+    const meta = this.store.state.meta[thread]
+    if (meta?.workbench) return this.setItem({ ...meta.workbench, model })
+    this.store.state.meta[thread] = { ...meta, model }
     this.store.save()
     return { ok: true }
   }
@@ -1169,7 +1183,7 @@ export class Desk {
     const fromName = this.project(r?.project || "")?.name
     const framed = `Message from another Agent Desk conversation ("${title}"${fromName ? `, project ${fromName}` : ""}), ${auto ? "sent automatically in hand-off mode (the user is away)" : "sent with the user's OK"}${p.wait ? ". Answer in your reply as usual: it goes back to that conversation by itself when you finish, so don't send it a message" : ""}:\n\n${p.message}`
     const text = target ? framed : `${p.start}\n\n---\n\n${framed}`
-    const model = target ? this.store.thread(target.thread).at(-1).model : undefined
+    const model = this.threadModel(target?.thread || r?.thread)
     const res = this.send({ text, model, thread: target?.thread || null, project: p.project, from: { thread: r?.thread, request: a.request, title, ...(auto ? { auto: true, depth: (r?.sentFrom?.auto ? r.sentFrom.depth || 1 : 0) + 1 } : {}) }, noSteer: true })
     if (!res.ok) return res
     const sent = this.store.find(res.id)
@@ -1342,6 +1356,7 @@ export class Desk {
     for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
       generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
+      threadModels: Object.fromEntries([...new Set(s.requests.map((r) => r.thread))].map((t) => [t, this.threadModel(t)])),
       chosenModel: this.chosenModel(), wbItems: s.wbItems || {}, styles: Object.fromEntries([...new Set(s.requests.map((r) => r.thread))].map((t) => [t, this.threadStyle(t)])),
       autoCodex: s.autoCodex !== false, claudeLimit: this.limitUntil(), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,

@@ -645,6 +645,24 @@ describe("desk end to end with a fake claude", () => {
     await until((s) => s.requests.find((r) => r.id === a.id)?.status === "stopped")
   })
 
+  it("saves the next model only for the selected conversation", async () => {
+    const original = (await state()).chosenModel
+    const send = async (data) => (await post("/api/send", { text: "model test", ...data })).json()
+    const a = await send({ model: "sonnet" })
+    const b = await send({ model: "haiku" })
+    const pick = async (data) => (await post("/api/model", data)).json()
+    assert.equal((await pick({ model: "opus" })).ok, false)
+    assert.equal((await pick({ thread: a.thread, model: "unknown" })).ok, false)
+    assert.equal((await pick({ thread: a.thread, model: "opus" })).ok, true)
+    const next = await send({ thread: a.thread })
+    const s = await until((s) => s.requests.find((r) => r.id === next.id)?.status === "done")
+    assert.equal(s.chosenModel, original)
+    assert.equal(s.threadModels[a.thread], "opus")
+    assert.equal(s.threadModels[b.thread], "haiku")
+    assert.equal(s.requests.find((r) => r.id === a.id).model, "sonnet")
+    assert.equal(s.requests.find((r) => r.id === next.id).model, "opus")
+  })
+
   it("keeps Careful / Hand off per conversation: new ones start Careful, the mode is kept per message, hand-off runs never wait", async () => {
     // A new conversation is Careful unless Hand off is picked for it; another conversation stays as it was.
     const plain = await (await post("/api/send", { text: "plain task", model: "sonnet" })).json()
