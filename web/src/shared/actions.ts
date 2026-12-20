@@ -54,7 +54,7 @@ export async function addPermissions(rules: string[], autoMode: string[], kind: 
 // Opens the Add permission panel, optionally with a rule already filled in (from a refused action).
 export const openPermission = (rule = "") => window.dispatchEvent(new CustomEvent("desk-permission", { detail: rule }))
 export const askReview = (thread: string) => act("/api/review", { thread })
-export const overflowToCodex = (id: string) => act("/api/overflow", { id })
+export const overflowReply = (id: string) => act("/api/overflow", { id })
 export const saveAutoCodex = (on: boolean) => act("/api/autocodex", { on })
 export const startHandover = (thread: string) => act("/api/handover", { thread })
 export const stopRequest = (id: string) => act("/api/stop", { id })

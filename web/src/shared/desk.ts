@@ -56,10 +56,10 @@ export interface Request {
   auto?: boolean // an overflow the Auto Codex switch started (no click)
   from?: string
   sentFrom?: { thread: string; request: string; title: string; auto?: boolean; depth?: number } // sent by another conversation (send_to_project): with the user's OK, or at once in hand-off mode (auto)
-  limited?: boolean // this Claude reply was stopped by the usage limit
+  limited?: boolean // this reply was stopped by the usage limit
   suggestion?: string // the follow-up prompt Claude predicts next (Tab in an empty message box fills it in)
   overflowed?: string // id of the Codex message that took this one over
-  switched?: { from: string; until: string } // sent to Claude, answered by Codex because Claude was at its limit until `until`
+  switched?: { from: string; until: string } // original provider was at its limit until `until`
   hookSkipped?: string[] // a Codex run in Careful mode that got no permission cards: other Codex hooks were found (these)
   run?: { kind?: string; readOnly?: boolean } // a run another program started under its own rules (the workbench's Discuss / Implement / Adjust)
 }
@@ -106,7 +106,8 @@ export interface State {
   chosenModel: string
   styles: Record<string, "careful" | "handoff"> // each conversation's Careful / Hand off mode
   wbItems: Record<string, { style?: "careful" | "handoff"; model?: string }> // each workbench item's own mode and model, by "<month>:<item>"
-  autoCodex: boolean // the Auto Codex switch: Codex takes over while Claude is at its usage limit
+  autoCodex: boolean // automatic switching in either direction
+  codexLimit: string | null
   claudeLimit: string | null // when Claude's usage limit resets, while it is known and still ahead
   permission: { confirm: "dialog" | "none" | "unavailable"; scopes: { id: string; label: string; path: string }[] }
   timeoutSeconds: number

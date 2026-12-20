@@ -261,6 +261,7 @@ export class Progress {
       c.done = "completed"
     } else if (kind === "turn.failed" || kind === "error") {
       const err = event.error && typeof event.error === "object" ? event.error : {}
+      c.limit = (err.code || event.code) === "usage_limit_reached"
       c.error = String(err.message || event.message || "Codex reported an error")
       if (kind === "turn.failed") c.done = "failed"
     }
@@ -286,6 +287,8 @@ export class Progress {
       steps: limit ? this.steps.slice(-limit) : [...this.steps],
       stepCount: this.steps.length,
       result: this.result,
+      codexError: this.codex?.error,
+      codexLimited: this.codex?.limit,
       session: this.session,
       draft: this.result && this.resultAfterEcho ? "" : this.draft.slice(-DRAFT_KEEP),
       echoes: this.echoes,

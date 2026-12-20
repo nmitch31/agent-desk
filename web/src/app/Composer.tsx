@@ -54,8 +54,7 @@ export function ModeToggle({ mode: saved, resetKey, save, careful, handoff }: {
   )
 }
 
-// Auto Codex: while Claude is at its usage limit, Codex takes over the stopped reply and answers new messages (not
-// workbench items). On by default; saved on the server. Shown only when Codex is set up.
+// One saved switch controls both directions.
 export function AutoCodexSwitch({ state }: { state: State }) {
   const [pending, setPending] = useState<boolean | null>(null)
   const on = pending ?? state.autoCodex
@@ -63,12 +62,11 @@ export function AutoCodexSwitch({ state }: { state: State }) {
   if (!state.codex) return null
   return (
     <button type="button" role="switch" aria-checked={on} onClick={() => { setPending(!on); void saveAutoCodex(!on) }}
-      title={on ? "Auto Codex is on: when Claude hits its usage limit, Codex takes over the stopped reply and answers new messages until the limit resets (workbench items still wait for Claude). Click to turn it off."
-        : "Auto Codex is off: a reply stopped by Claude's usage limit waits for your Continue with Codex click. Click to turn it on."}
+      title="When Claude or Codex hits its usage limit, the other can continue the conversation until the limit resets."
       className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
         on ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300" : "bg-muted/60 text-muted-foreground hover:text-foreground")}>
       <span aria-hidden="true" className={cn("size-2 rounded-full", on ? "bg-emerald-500" : "bg-muted-foreground/40")} />
-      Auto Codex {on ? "on" : "off"}
+      Auto switch {on ? "on" : "off"}
     </button>
   )
 }
@@ -152,9 +150,14 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
             Suggested: <span className="font-medium text-foreground">{suggestion}</span> <kbd className="ml-1 rounded border px-1 font-mono text-[10px]">Tab</kbd>
           </button>
         )}
+        {state.codexLimit && (
+          <span className="text-amber-700 dark:text-amber-400">
+            Codex is at its usage limit until {local(state.codexLimit)}{state.autoCodex && !state.claudeLimit && codexPicked && !t?.workbench ? ". Claude will answer." : "."}
+          </span>
+        )}
         {state.claudeLimit && (
           <span className="text-amber-700 dark:text-amber-400">
-            Claude is at its usage limit until {local(state.claudeLimit)}{state.autoCodex && state.codex && (state.providers[model] || "claude") === "claude" && !t?.workbench ? ": this goes to Codex." : "."}
+            Claude is at its usage limit until {local(state.claudeLimit)}{state.autoCodex && !state.codexLimit && state.codex && (state.providers[model] || "claude") === "claude" && !t?.workbench ? ": this goes to Codex." : "."}
           </span>
         )}
       </div>

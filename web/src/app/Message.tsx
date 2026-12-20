@@ -4,7 +4,7 @@ import { Clock, Forward, MessagesSquare, RefreshCcw, Square, X } from "lucide-re
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { askReview, openPermission, overflowToCodex, startHandover, stopRequest } from "@/shared/actions"
+import { askReview, openPermission, overflowReply, startHandover, stopRequest } from "@/shared/actions"
 import { ago, duration, fmtTok, local, type Detail, type Request, type Thread } from "@/shared/desk"
 import { queuedWhy, shortTool, stepText } from "./lib"
 import { AskCards } from "./Ask"
@@ -126,8 +126,8 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex, bar }
           <span className="font-medium text-foreground">{r.provider === "openai" ? "Codex" : "Claude"}</span>
           {r.style === "handoff" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300" title="Sent in hand-off mode: it did not wait for answers">hand off mode</span>}
           {r.kind === "review" && <span className="rounded-full bg-violet-500/10 px-2 py-0.5 font-medium text-violet-700 dark:text-violet-300">second opinion · read-only</span>}
-          {r.kind === "overflow" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">{r.auto ? "took over from Claude automatically" : "took over from Claude"}</span>}
-          {r.switched && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300" title={`Sent to ${r.switched.from}; Claude was at its usage limit until ${local(r.switched.until)}`}>Claude at its limit: Codex answered</span>}
+          {r.kind === "overflow" && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">took over from {r.provider === "openai" ? "Claude" : "Codex"}{r.auto ? " automatically" : ""}</span>}
+          {r.switched && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300" title={`Sent to ${r.switched.from}; ${r.provider === "openai" ? "Claude" : "Codex"} was at its usage limit until ${local(r.switched.until)}`}>{r.provider === "openai" ? "Claude at its limit: Codex answered" : "Codex at its limit: Claude answered"}</span>}
           {r.hookSkipped?.length ? <span className="rounded-full bg-muted px-2 py-0.5 font-medium" title={`Codex's automatic review decided instead, because other Codex hooks were found (the desk's hook needs the trust check skipped, which would skip it for them too):\n${r.hookSkipped.join("\n")}`}>no permission cards: other Codex hooks found</span> : null}
           {r.kind === "handover" && <span className="rounded-full bg-sky-500/10 px-2 py-0.5 font-medium text-sky-700 dark:text-sky-300">{r.from ? "handover from the earlier conversation" : "handover · nothing changed"}</span>}
           {r.startedAt && <span>started {local(r.startedAt)}</span>}
@@ -167,14 +167,11 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex, bar }
   )
 }
 
-// Under the conversation's latest reply: ask Codex for a second opinion on a finished Claude reply; let Codex take over a
-// message Claude's usage limit stopped (not in a workbench item: its turns wait for Claude and the item's Resume; and
-// not once Codex already took it over, e.g. automatically); or start a fresh conversation from a short handover.
 function ReplyActions({ t, r, codex }: { t: Thread; r: Request; codex: string | null }) {
   const [sent, setSent] = useState("")
   const claude = r.provider !== "openai"
   const review = !!codex && claude && r.status === "done" && r.kind !== "handover"
-  const takeover = !!codex && claude && r.status === "failed" && !!r.limited && !t.workbench && !r.overflowed
+  const takeover = !!codex && !r.kind && !r.switched && r.status === "failed" && !!r.limited && !t.workbench && !r.overflowed
   const handover = r.status === "done" && r.kind !== "handover" && !t.workbench && !t.handoverTo && !t.active
   if (!review && !takeover && !handover) return null
   const row = (key: string, icon: ReactNode, label: string, act: () => void, note: string) => (
@@ -189,8 +186,8 @@ function ReplyActions({ t, r, codex }: { t: Thread; r: Request; codex: string | 
     <div className="mt-3 flex flex-col gap-2">
       {review && row("review", <MessagesSquare className="size-3" />, "Second opinion from Codex", () => void askReview(t.id),
         `Codex reviews this reply and its changes in a read-only sandbox${t.workbench ? "; the item's next turn sees what it said" : ""}.`)}
-      {takeover && row("overflow", <Forward className="size-3" />, "Continue with Codex", () => void overflowToCodex(r.id),
-        "Claude hit its usage limit. Codex gets this conversation, checks what is already done and finishes it.")}
+      {takeover && row("overflow", <Forward className="size-3" />, claude ? "Continue with Codex" : "Continue with Claude", () => void overflowReply(r.id),
+        "The other model gets this conversation and checks what is already done before continuing.")}
       {handover && row("handover", <RefreshCcw className="size-3" />, "Start fresh with a handover", () => void startHandover(t.id),
         "Writes a short handover (goal, what's done, decisions, open items, next step) and starts a new conversation from it; this one is archived. For when the context is getting full.")}
     </div>
