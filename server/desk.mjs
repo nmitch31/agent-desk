@@ -468,7 +468,15 @@ export class Desk {
     if (this.store.state.meta[r.thread]?.workbench && !r.chat && (!workbench || !auto)) return { ok: false, message: "This Workbench run cannot be taken over here. Use its item card." }
     const items = this.store.thread(r.thread)
     if (items.some((x) => x.status === "running")) return { ok: false, message: "This conversation already has a message working." }
-    const asked = [r.text, ...(r.steers || []).map((s) => s.text)].join("\n\n(Added while it worked:)\n")
+    // Each mid-run message numbers its own attachments. A takeover combines them into one list.
+    let offset = 0
+    const asked = [r, ...(r.steers || [])].map(part => {
+      const count = part.images?.length || 0
+      const body = offset && count ? part.text.replace(/(?<![\w@])@img(\d+)\b/gi,
+        (tag, n) => Number(n) > 0 && Number(n) <= count ? "@img" + (offset + Number(n)) : tag) : part.text
+      offset += count
+      return body
+    }).join("\n\n(Added while it worked:)\n")
     const text = `${source} stopped at its usage limit partway through the message below. Take it over: first check what is already done (git status, git diff, the files involved) and do not redo it, then finish the task.\n\nThe message:\n${asked}`
     const nid = randomBytes(6).toString("hex")
     // Persist the new run and the runner's pointer to it in the same store write.
@@ -562,10 +570,13 @@ export class Desk {
 
   // What Claude is sent: the text alone, or the text and its pictures as image blocks.
   content(text, images = []) {
-    const blocks = images.map((img) => {
+    const tagged = /@img\d+\b/i.test(text)
+    const blocks = images.flatMap((img, i) => {
       const path = this.uploadPath(img.file)
-      return path && existsSync(path) ? { type: "image", source: { type: "base64", media_type: img.type, data: readFileSync(path).toString("base64") } } : null
-    }).filter(Boolean)
+      if (!path || !existsSync(path)) return tagged ? [{ type: "text", text: `@img${i + 1} is unavailable.` }] : []
+      const image = { type: "image", source: { type: "base64", media_type: img.type, data: readFileSync(path).toString("base64") } }
+      return tagged ? [{ type: "text", text: `@img${i + 1} is the following image:` }, image] : [image]
+    })
     return blocks.length ? [{ type: "text", text }, ...blocks] : text
   }
 
@@ -793,6 +804,15 @@ export class Desk {
         text].filter(Boolean).join("\n\n---\n\n")
     } else if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}${this.askToken(r) ? `\n\n${sendNote(r)}` : ""}${pushNote(this.project(r.project))}\n\n---\n\n${text}`
     if (this.providerOf(r) === "openai" && workbench) text = calendarNote() + "\n\n" + text
+    if (this.providerOf(r) === "openai" && r.images?.length && /@img\d+\b/i.test(r.text)) {
+      // Codex accepts images separately via ordered -i arguments. Use the saved names, even for duplicate uploads.
+      let position = 0
+      const labels = r.images.map((img, i) => {
+        const path = this.uploadPath(img.file)
+        return `@img${i + 1} = ${path && existsSync(path) ? `attachment ${++position} (${img.file})` : "unavailable"}`
+      })
+      text += "\n\nImage references for this message only, in attachment order:\n" + labels.join("\n")
+    }
     return text
   }
 

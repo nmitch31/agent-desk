@@ -1,6 +1,6 @@
 // The message box, the model picker and the conversation's actions next to Send.
 import { useEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react"
-import { Archive, ArchiveRestore, ArrowUp, Flag, ImagePlus, Keyboard, Play, ShieldPlus, X } from "lucide-react"
+import { Archive, ArchiveRestore, ArrowUp, Flag, ImagePlus, Keyboard, Play, ShieldPlus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
@@ -11,6 +11,7 @@ import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } 
 import { endOf, lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
 import { PermissionPanel } from "./Permission"
 import Select10 from "./ui/select-10"
+import { useImageMentions } from "./ImageMentions"
 import Textarea14 from "./ui/textarea-14"
 import Tooltip8 from "./ui/tooltip-8"
 
@@ -120,7 +121,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
     if (more.length) setPics([...pics, ...more])
     if (problem) showFlash(problem)
   }
-  const removePic = (i: number) => { URL.revokeObjectURL(pics[i].url); setPics(pics.filter((_, n) => n !== i)) }
+  const mentions = useImageMentions(boxRef, text, setText, pics, setPics)
 
   // The "/" menu: Claude's slash commands for this project, and the few the page handles itself.
   const codexPicked = state.providers[model] === "openai"
@@ -161,19 +162,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
           </span>
         )}
       </div>
-      {pics.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2">
-          {pics.map((p, i) => (
-            <div key={p.url} className="relative">
-              <img src={p.url} alt={p.name} className="h-16 w-auto max-w-[8rem] rounded-lg border object-cover" />
-              <button type="button" onClick={() => removePic(i)} aria-label={`Remove ${p.name}`}
-                className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground">
-                <X className="size-3" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      {mentions.previews}
       <div className={cn("relative rounded-xl", dragging && "ring-2 ring-sky-500/60")}
         onDragOver={(e) => { if ([...e.dataTransfer.items].some((x) => x.kind === "file")) { e.preventDefault(); setDragging(true) } }}
         onDragLeave={() => setDragging(false)}
@@ -190,14 +179,16 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
             ))}
           </div>
         )}
+        {mentions.menu}
         <Textarea14
           id="desk-text"
           ref={boxRef as Ref<HTMLTextAreaElement>}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          {...mentions.input}
           placeholder={steer ? "Correct it, add a detail, or change the plan while it works." : suggestion ? `${suggestion}   (Tab to use)` : "Hand off a task or ask a question. It keeps working after you close this page."}
           onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); void addFiles(files) } }}
           onKeyDown={(e) => {
+            if (mentions.keyDown(e)) return
             if (e.key === "Tab" && !e.shiftKey && !text && suggestion) { e.preventDefault(); setText(suggestion); return }
             if (matches.length && !e.nativeEvent.isComposing) {
               if (e.key === "ArrowDown") { e.preventDefault(); setPick((pick + 1) % matches.length); return }
@@ -252,7 +243,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
         >
           <div className="space-y-1">
             <div><Kbd>Enter</Kbd> send · <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> new line</div>
-            <div><Kbd>/</Kbd> commands and skills · paste or drop images into the box</div>
+            <div><Kbd>/</Kbd> commands and skills · paste or drop images, then type <Kbd>@</Kbd> to choose one</div>
             <div><Kbd>Shift</Kbd>+<Kbd>↑</Kbd><Kbd>↓</Kbd> switch conversations</div>
             <div><Kbd>Shift</Kbd>+<Kbd>←</Kbd><Kbd>→</Kbd> previous or next message · <Kbd>N</Kbd> new conversation</div>
             <div>Up to {state.maxParallel} conversations run at once, in {state.workdir}.</div>

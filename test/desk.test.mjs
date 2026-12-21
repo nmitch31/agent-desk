@@ -748,6 +748,31 @@ describe("desk end to end with a fake claude", () => {
     assert.match((await (await fetch(`${base}/api/request/${c.id}`)).json()).result, /Look at the attached image\. \[image/)
   })
 
+  it("maps image mentions by attachment order, including duplicate names and a takeover", async () => {
+    const images = [1, 2, 3].map(n => ({ name: "same.png", type: "image/png", data: Buffer.from([n]).toString("base64") }))
+    const text = "Make @img3 yellow, @img1 blue and @img2 green"
+    const a = await (await post("/api/send", { text, images, model: "sonnet" })).json()
+    await until(s => s.requests.find(r => r.id === a.id)?.status === "done")
+    const saved = desk.store.find(a.id).images
+    const blocks = desk.content(text, saved)
+    assert.equal(blocks[0].text, text)
+    for (const [i, img] of images.entries()) {
+      assert.equal(blocks[i * 2 + 1].text, `@img${i + 1} is the following image:`)
+      assert.equal(blocks[i * 2 + 2].source.data, img.data)
+    }
+    const b = await (await post("/api/send", { text, images, model: "gpt-test" })).json()
+    await until(s => s.requests.find(r => r.id === b.id)?.status === "done")
+    const reply = desk.store.find(b.id).result
+    for (const i of images.keys()) {
+      assert.ok(reply.includes(`@img${i + 1} = attachment ${i + 1} (${b.id}-${i}.png)`))
+    }
+    desk.store.update(a.id, { status: "failed", limited: true, steers: [{ text: "Crop @img1", images: saved.slice(0, 1) }] })
+    const takeover = desk.overflow({ id: a.id })
+    assert.ok(takeover.ok)
+    await until(s => s.requests.find(r => r.id === takeover.id)?.status === "done")
+    assert.match(desk.store.find(takeover.id).result, /Crop @img4[\s\S]*@img4 = attachment 4/)
+  })
+
   it("passes slash commands to Claude: /compact shows its own output, and the command list is kept", async () => {
     const a = await (await post("/api/send", { text: "/compact", model: "sonnet" })).json()
     const s = await until((s) => s.requests.find((r) => r.id === a.id)?.status === "done")

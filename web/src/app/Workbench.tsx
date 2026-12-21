@@ -4,7 +4,7 @@
 // that is waiting for your check, or, while a turn is working, adds to it.
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react"
 import { useFollowBottom } from "./useFollowBottom"
-import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, ExternalLink, ImagePlus, X } from "lucide-react"
+import { ArrowLeft, ChevronDown, ChevronRight, ChevronUp, ExternalLink, ImagePlus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -20,6 +20,7 @@ import { AutoCodexSwitch, ModeToggle } from "./Composer"
 import { LiveBar, MessageItem } from "./Message"
 import Select10 from "./ui/select-10"
 import Badge12 from "./ui/badge-12"
+import { useImageMentions } from "./ImageMentions"
 import Textarea14 from "./ui/textarea-14"
 
 const SOURCE: Record<string, string> = { priority: "Your priority", data: "From the numbers", carried: "Carried over" }
@@ -295,6 +296,8 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
     if (more.length) setPics([...pics, ...more])
     if (problem) flash(problem)
   }
+  const boxRef = useRef<HTMLTextAreaElement>(null)
+  const mentions = useImageMentions(boxRef, text, setText, pics, setPics)
   const clearPics = () => { for (const p of pics) URL.revokeObjectURL(p.url); setPics([]) }
   // Only a Claude turn takes messages mid-run; while a Codex second opinion works, Discuss and Adjust queue behind it.
   const working = thread?.items.find((r) => r.status === "running" && r.provider !== "openai")
@@ -323,20 +326,10 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
     <form onSubmit={(e) => { e.preventDefault(); void go(working ? "steer" : "say") }}
       className="shrink-0 border-t bg-background/95 px-3 pt-3 pb-3 backdrop-blur sm:px-5">
       <label htmlFor="wb-text" className={cn("mb-1.5 block text-xs", working ? "font-medium text-sky-700 dark:text-sky-300" : "text-muted-foreground")}>{label}</label>
-      {pics.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2">
-          {pics.map((p, i) => (
-            <div key={p.url} className="relative">
-              <img src={p.url} alt={p.name} className="h-16 w-auto max-w-[8rem] rounded-lg border object-cover" />
-              <button type="button" aria-label={`Remove ${p.name}`} onClick={() => { URL.revokeObjectURL(p.url); setPics(pics.filter((_, n) => n !== i)) }}
-                className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground">
-                <X className="size-3" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      <Textarea14 id="wb-text" value={text} onChange={(e) => setText(e.target.value)}
+      {mentions.previews}
+      <div className="relative">
+        {mentions.menu}
+        <Textarea14 id="wb-text" ref={boxRef} value={text} {...mentions.input}
         onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); void addFiles(files) } }}
         onDragOver={(e) => { if ([...e.dataTransfer.items].some((x) => x.kind === "file")) e.preventDefault() }}
         onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]) } }}
@@ -344,7 +337,8 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
           : routes ? (waiting ? "Ask about it, or say what should change: it makes the change when you tell it to." : "Ask, plan, or tell it to go ahead: it works out which you mean.")
           : waiting ? (visual ? "Ask about it, or say what should change, e.g. 'Make the buttons smaller on a phone.'" : "Ask about it, or say what's wrong.")
           : "Ask about the plan, change it, or tell it something to remember."}
-        onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(working ? "steer" : "say") } }} />
+        onKeyDown={(e) => { if (!mentions.keyDown(e) && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(working ? "steer" : "say") } }} />
+      </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <input ref={fileRef} type="file" accept={PIC_TYPES.join(",")} multiple hidden onChange={(e) => { void addFiles([...(e.target.files || [])]); e.target.value = "" }} />
         <Button type="button" variant="outline" size="xs" className="gap-1 rounded-full" disabled={pics.length >= PIC_COUNT}

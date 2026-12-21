@@ -44,6 +44,7 @@ function Pictures({ id, images }: { id: string; images: { name: string }[] }) {
         <a key={n} href={`/api/upload/${id}/${n}`} target="_blank" rel="noreferrer" title={img.name}
           className="block overflow-hidden rounded-lg border bg-muted transition-opacity hover:opacity-90">
           <img src={`/api/upload/${id}/${n}`} alt={img.name} loading="lazy" className="h-24 w-auto max-w-[12rem] object-cover" />
+          <span className="block px-2 py-1 text-center font-mono text-xs">@img{n + 1}</span>
         </a>
       ))}
     </div>
