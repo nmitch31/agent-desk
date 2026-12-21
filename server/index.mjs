@@ -32,15 +32,21 @@ function send(res, status, body, headers = {}) {
   res.end(data)
 }
 
+const MESSAGE_BYTES = 45_000_000 // Total JSON request including any encoded images.
 function readBody(req, limit = 200_000) {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks = []
     req.on("data", (c) => {
+      if (size > limit) return
       size += c.length
-      if (size > limit) { reject(new Error("too large")); req.destroy() } else chunks.push(c)
+      if (size > limit) {
+        chunks.length = 0
+        reject(new Error(`Request exceeds ${limit.toLocaleString("en-US")} bytes including attachments.`))
+      } else chunks.push(c)
     })
     req.on("end", () => {
+      if (size > limit) return
       try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}")) } catch { reject(new Error("bad json")) }
     })
     req.on("error", reject)
@@ -140,7 +146,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
         const info = /^\/api\/run\/([a-f0-9]{6,32})$/.exec(url.pathname)
         if (req.method === "GET" && info) { const r = desk.runInfo(info[1]); return send(res, r.ok ? 200 : 404, r) }
         if (req.method === "POST" && runnerActions[url.pathname]) {
-          const result = await runnerActions[url.pathname](await readBody(req, 2_000_000))
+          const result = await runnerActions[url.pathname](await readBody(req, url.pathname === "/api/run" ? MESSAGE_BYTES : 2_000_000))
           return send(res, result.ok ? 200 : 400, result)
         }
         return send(res, 404, { ok: false, message: "Not found." })
@@ -180,7 +186,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
       if (req.method === "POST" && actions[url.pathname]) {
         if (req.headers["x-desk"] !== "1") return send(res, 403, { ok: false, message: "Missing X-Desk header." })
         // A message may carry pictures (up to 6 of 5 MB, base64).
-        const result = await actions[url.pathname](await readBody(req, ["/api/send", "/api/upload"].includes(url.pathname) ? 45_000_000 : 200_000))
+        const result = await actions[url.pathname](await readBody(req, ["/api/send", "/api/upload", "/api/workbench/choose"].includes(url.pathname) ? MESSAGE_BYTES : 200_000))
         return send(res, result.ok ? 200 : 400, result)
       }
       if (url.pathname.startsWith("/api/")) return send(res, 404, { ok: false, message: "Not found." })

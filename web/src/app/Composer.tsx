@@ -194,7 +194,6 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
           id="desk-text"
           ref={boxRef as Ref<HTMLTextAreaElement>}
           value={text}
-          maxLength={20000}
           onChange={(e) => setText(e.target.value)}
           placeholder={steer ? "Correct it, add a detail, or change the plan while it works." : suggestion ? `${suggestion}   (Tab to use)` : "Hand off a task or ask a question. It keeps working after you close this page."}
           onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); void addFiles(files) } }}

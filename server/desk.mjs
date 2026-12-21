@@ -269,7 +269,7 @@ export class Desk {
     let body = String(text || "").trim()
     if (!body && !pics.list.length) return { ok: false, message: "Type a message first." }
     if (!body) body = pics.list.length === 1 ? "Look at the attached image." : "Look at the attached images."
-    if (body.length > (from ? 40000 : 20000)) return { ok: false, message: `That message is over ${from ? "40,000" : "20,000"} characters.` }
+    if (from && body.length > 40000) return { ok: false, message: "That message is over 40,000 characters." }
     const pick = this.models[model] ? model : this.threadModel(thread || from?.thread)
     if (thread && !this.store.thread(thread).length) return { ok: false, message: "That conversation no longer exists." }
     // A message to a conversation whose Claude reply is still working goes straight into that run, as typing into the
@@ -385,7 +385,6 @@ export class Desk {
   run({ text, thread, project, model, profile, title, workbench, images }) {
     const body = String(text || "").trim()
     if (!body) return { ok: false, message: "A run needs a message." }
-    if (body.length > 400000) return { ok: false, message: "That message is over 400,000 characters." }
     // A workbench item's own model and mode, picked on the page (the user, 2026-12-17), win over the workbench's default.
     const item = workbench && typeof workbench === "object" ? this.store.state.wbItems?.[wbKey(workbench)] : null
     const chosen = item?.model && this.models[item.model]?.provider === "claude" ? item.model : ""
@@ -412,7 +411,7 @@ export class Desk {
       this.store.state.meta[threadId] = { ...this.store.state.meta[threadId], workbench: { month: String(workbench.month || ""), item: String(workbench.item || "") } }
     }
     const shown = String(workbench?.shown || "").trim() // what the page shows as "You" (the full prompt stays in the run)
-    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown: short(shown, 4000) } : {}), ...(pics.list.length ? { images: pics.list } : {}), model: pick, provider: "claude", at: now(), status: "queued", profile: clean.profile, ...(away ? { style: "handoff" } : {}), ...(proj ? { project: proj.id } : {}) })
+    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown } : {}), ...(pics.list.length ? { images: pics.list } : {}), model: pick, provider: "claude", at: now(), status: "queued", profile: clean.profile, ...(away ? { style: "handoff" } : {}), ...(proj ? { project: proj.id } : {}) })
     this.pump()
     return { ok: true, id, thread: threadId }
   }
@@ -433,7 +432,7 @@ export class Desk {
     s.meta[threadId] = { ...s.meta[threadId], workbench: { month: String(workbench.month || ""), item: String(workbench.item || "") } }
     const id = randomBytes(6).toString("hex")
     const shown = String(workbench.shown || "").trim()
-    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown: short(shown, 4000) } : {}), ...(pics.list.length ? { images: pics.list } : {}), model, provider: this.models[model].provider, at: now(), status: "queued", chat: true, ...(away ? { style: "handoff" } : {}), project: proj.id })
+    this.store.add({ id, thread: threadId, text: body, ...(shown ? { shown } : {}), ...(pics.list.length ? { images: pics.list } : {}), model, provider: this.models[model].provider, at: now(), status: "queued", chat: true, ...(away ? { style: "handoff" } : {}), project: proj.id })
     this.pump()
     return { ok: true, id, thread: threadId }
   }

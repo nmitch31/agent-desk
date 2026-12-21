@@ -336,7 +336,7 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
           ))}
         </div>
       )}
-      <Textarea14 id="wb-text" value={text} maxLength={20000} onChange={(e) => setText(e.target.value)}
+      <Textarea14 id="wb-text" value={text} onChange={(e) => setText(e.target.value)}
         onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); void addFiles(files) } }}
         onDragOver={(e) => { if ([...e.dataTransfer.items].some((x) => x.kind === "file")) e.preventDefault() }}
         onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void addFiles([...e.dataTransfer.files]) } }}

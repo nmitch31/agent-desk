@@ -324,6 +324,9 @@ describe("desk end to end with a fake claude", () => {
     // Pictures go on by reference only (they were uploaded to the desk first).
     await post("/api/workbench/choose", { id: "P4", action: "wrong", text: "too big", images: [{ name: "a.png", type: "image/png", file: "u1-0.png", data: "x" }] })
     assert.deepEqual(clicks[1], { id: "P4", action: "wrong", text: "too big", images: [{ name: "a.png", type: "image/png", file: "u1-0.png" }] })
+    const text = "long prompt ".repeat(35000) + "last line"
+    assert.equal((await post("/api/workbench/choose", { id: "P4", action: "say", text })).status, 200)
+    assert.equal(clicks[2].text, text)
     wb.close()
   })
 
@@ -794,6 +797,24 @@ describe("desk end to end with a fake claude", () => {
     assert.match((await add({ rules: ["Read"], scope: "local" })).message, /trusted/)
     assert.equal((await post("/api/permissions", { rules: ["Edit"], scope: "local" }, {})).status, 403)
     assert.deepEqual(JSON.parse(readFileSync(join(dir, ".claude", "settings.local.json"), "utf8")).permissions.allow, ["Read"])
+  })
+
+  it("delivers large prompts intact to both model runners and workbench chat", async () => {
+    const text = "large prompt ".repeat(32000) + "final line \u{1F331}"
+    for (const model of ["opus", "gpt-test"]) {
+      const sent = await (await post("/api/send", { model, text })).json()
+      assert.equal(sent.ok, true)
+      await until(s => s.requests.find(r => r.id === sent.id)?.status === "done", 20000)
+      const detail = await (await fetch(`${base}/api/request/${sent.id}`)).json()
+      assert.ok(detail.result.includes(text), model)
+    }
+    const sent = await (await post("/api/run", { text, model: "opus", project: "alpha",
+      profile: { kind: "chat" }, workbench: { month: "2026-10", item: "P7", shown: text } },
+      { "X-Desk-Runner": runner })).json()
+    assert.equal(sent.ok, true)
+    const s = await until(s => s.requests.find(r => r.id === sent.id)?.status === "done", 20000)
+    assert.ok(s.requests.find(r => r.id === sent.id).text === text)
+    assert.ok((await (await fetch(`${base}/api/request/${sent.id}`)).json()).result.includes(text))
   })
 
   it("renames and archives conversations", async () => {
