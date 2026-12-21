@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, it } from "node:test"
 
+import { calendarNote } from "../server/calendar.mjs"
 import { otherCodexHooks } from "../server/codex-hooks.mjs"
 import { END_TEXT, endText, loadConfig, loadProjects, startText } from "../server/config.mjs"
 import { codexPushAllowed, resetTime, structuredText } from "../server/desk.mjs"
@@ -290,7 +291,7 @@ describe("desk end to end with a fake claude", () => {
     const got = await info(a.id)
     assert.equal(got.status, "done")
     assert.deepEqual(got.raw.structured_output, { prompt: "the full rules and brief", mode: "dontAsk", allowed: ["Read", "Bash(git status:*)"],
-      denied: ["Bash(git push:*)"], dirs: [dir], budget: "40", settings: false, system: null, cwd: "alpha", env: "1", resumed: "new", mcp: false, promptTool: null })
+      denied: ["Bash(git push:*)"], dirs: [dir], budget: "40", settings: false, system: calendarNote(), cwd: "alpha", env: "1", resumed: "new", mcp: false, promptTool: null })
 
     // The page cannot start a turn in a workbench conversation; the program can, and it resumes the same session.
     const typed = await (await post("/api/send", { text: "hi", model: "opus", thread: a.thread })).json()

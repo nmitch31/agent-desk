@@ -31,6 +31,7 @@ export async function uploadImages(images: Attachment[]): Promise<Picture[] | nu
   const res = await act("/api/upload", { images })
   return res?.ok ? ((res as Result & { images?: Picture[] }).images || []) : null
 }
+export const calendarAction = (id: string, action: string, day?: string) => act("/api/calendar", { id, action, day })
 export const answerQuestion = (id: string, answers: { picked: string[]; other: string }[]) => act("/api/answer", { id, answers })
 export const answerSend = (id: string, allow: boolean, reason = "", fresh = false) => act("/api/answer", { id, allow, reason, fresh })
 export const answerPermission = (id: string, allow: boolean, reason = "") => act("/api/answer", { id, allow, reason })

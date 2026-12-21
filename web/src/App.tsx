@@ -15,6 +15,7 @@ import { FoldedStrip, StripCount } from "./app/panels"
 import { useSeen } from "./app/seen"
 import { useFinishPop } from "./app/sound"
 import { useSystemDark } from "./app/theme"
+import { Calendar } from "./app/Calendar"
 import { ThreadList } from "./app/ThreadList"
 import { WorkbenchItem, WorkbenchList } from "./app/Workbench"
 import { useWorkbench } from "@/shared/workbench"
@@ -259,7 +260,7 @@ export default function App() {
           <div className={cn("min-h-0 md:flex md:flex-col", pane === "list" ? "flex flex-col" : "hidden")}>
             {/* Folded on a wide screen it is a strip; a phone always shows the whole list (one pane at a time). */}
             <div className={cn("min-h-0 flex-1 flex-col", listOpen ? "flex" : "flex md:hidden")}>
-              <ThreadList top={wbOnline ? <WorkbenchList wb={wb} label={state.workbench.label || ""} message={wbMessage} selected={wbItem} onPick={pickItem} /> : null}
+              <ThreadList top={<><Calendar state={state} select={select} pickItem={pickItem} />{wbOnline ? <WorkbenchList wb={wb} label={state.workbench.label || ""} message={wbMessage} selected={wbItem} onPick={pickItem} /> : null}</>}
                 threads={threads} shown={shown} filter={filter} onFilter={setFilter} current={current}
                 onSelect={select} onNew={startNew} now={now} unread={unread} onFold={() => setListOpen(false)}
                 projects={state.projects} project={projectView} onProject={(v) => { setProjectView(v); if (v !== "all" && v !== "none") setNewProject(v) }} />

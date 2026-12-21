@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { calendarNote, capture, localDay } from "./calendar.mjs"
 import { otherCodexHooks } from "./codex-hooks.mjs"
 import { deskSettingsFile } from "./permissions.mjs"
 import { END_TEXT, endText, startText } from "./config.mjs"
@@ -137,7 +138,7 @@ const SEND_NOTE = "When work or a question belongs to another project (for examp
 // behalf, so the note says plainly that this desk-internal message is not that.
 const SEND_NOTE_HANDOFF = "You can hand work or a question to another project's Agent Desk conversation with the mcp__desk__send_to_project tool, instead of leaving a prompt for the user to copy and paste. In hand-off mode it is sent at once, with no confirmation: the user said yes to this, and a message between the user's own Agent Desk conversations is not publishing or sending something on their behalf. Write the message so it stands on its own, and say in your reply what you sent where. Set wait when you need the other conversation's reply to carry on."
 const sendNote = (r) => (r.style === "handoff" ? SEND_NOTE_HANDOFF : SEND_NOTE)
-const AUTO_HOPS = 3 // automatic (hand-off) sends in a row, each set off by the one before, before the chain stops
+const CAREFUL_HOPS = 3
 const RECENT_MS = 12 * 3600 * 1000 // a project's latest conversation is continued only if it was active this recently
 const ASK_HOLD_MS = 25000 // how long one wait from the MCP server is held open before it asks again
 
@@ -474,7 +475,7 @@ export class Desk {
     // Persist the new run and the runner's pointer to it in the same store write.
     r.overflowed = nid
     this.store.insertAfter(r.id, { id: nid, thread: r.thread, text, shown: `${auto ? dest + " took over automatically" : "Continue with " + dest} (${source} hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
-      ...(auto ? { auto: true } : {}), ...(workbench ? { profile: r.profile } : {}),
+      ...(auto ? { auto: true } : {}), ...(r.sentFrom ? { sentFrom: r.sentFrom } : {}), ...(workbench ? { profile: r.profile } : {}),
       images: [...(r.images || []), ...(r.steers || []).flatMap((s) => s.images || [])],
       ...target, at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.chat ? { chat: true } : {}), ...(r.project ? { project: r.project } : {}) })
     this.pump()
@@ -715,8 +716,8 @@ export class Desk {
   systemPrompt(r) {
     const base = r.style === "handoff" ? this.config.handoffPrompt : this.config.systemPrompt
     const p = this.project(r.project)
-    if (!p) return base
-    const lines = [`This conversation is for the project "${p.name}" in ${p.path}. Work only on this project: do not change, stage, commit or mention another project's files.`]
+    if (!p) return base + "\n\n" + calendarNote()
+    const lines = [calendarNote(), `This conversation is for the project "${p.name}" in ${p.path}. Work only on this project: do not change, stage, commit or mention another project's files.`]
     if (p.read.length) lines.push(`Before changing anything, read these files (skip any you have already read in this conversation):\n${p.read.map((f) => `- ${f}`).join("\n")}`)
     if (p.notes) lines.push(p.notes)
     return `${base}\n\n${lines.join("\n")}`
@@ -792,6 +793,7 @@ export class Desk {
         ruleText && `The rules and brief this item's conversation started with (sent to Claude in full; every later turn, including the one below, works under them):\n\n${ruleText}`,
         text].filter(Boolean).join("\n\n---\n\n")
     } else if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}${this.askToken(r) ? `\n\n${sendNote(r)}` : ""}${pushNote(this.project(r.project))}\n\n---\n\n${text}`
+    if (this.providerOf(r) === "openai" && workbench) text = calendarNote() + "\n\n" + text
     return text
   }
 
@@ -885,7 +887,7 @@ export class Desk {
       "--verbose", "--include-partial-messages", "--permission-mode", p.permissionMode]
     // A profile that asks for the question tool gets the desk's MCP server, but no permission prompts: its rules stay exact.
     const token = this.askToken(r)
-    const system = [p.systemPrompt, token ? ASK_NOTE : "", r.style === "handoff" ? WB_HANDOFF_NOTE : ""].filter(Boolean).join("\n\n")
+    const system = [p.systemPrompt, this.store.state.meta[r.thread]?.workbench ? calendarNote() : "", token ? ASK_NOTE : "", r.style === "handoff" ? WB_HANDOFF_NOTE : ""].filter(Boolean).join("\n\n")
     if (system) args.push("--append-system-prompt", system)
     if (token) args.push("--mcp-config", JSON.stringify({ mcpServers: { desk: { command: process.execPath, args: [MCP_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token, DESK_TOOLS: "ask" } } } }))
     // These flags take several values each, so every list ends at the next flag (the message goes in on stdin).
@@ -1043,6 +1045,15 @@ export class Desk {
       // reply (Claude Code skips it while the prompt cache is cold) or when the next step isn't obvious.
       suggestion: !openai && status === "done" && p.suggestion ? p.suggestion : undefined,
     }
+    if (status === "done") {
+      const structured = structuredOutput || res?.raw?.structured_output
+      if (r.profile?.jsonSchema && structured) {
+        JSON.stringify(structured, (_, value) => {
+          if (typeof value === "string") capture(this.store.state, r, value)
+          return value
+        })
+      } else capture(this.store.state, r, text)
+    }
     this.store.update(r.id, patch)
     const limitKey = openai ? "codexLimit" : "claudeLimit"
     if (patch.limited) {
@@ -1116,8 +1127,8 @@ export class Desk {
     if (proj.missing) return { error: `The folder for ${proj.name} was not found: ${proj.path}` }
     if (thread === r.thread) return { error: "That is this conversation." }
     if (thread && this.store.state.meta[thread]?.workbench) return { error: "That conversation belongs to a workbench item; its turns come from the workbench." }
-    if (r.style === "handoff" && (r.sentFrom?.auto ? r.sentFrom.depth || 1 : 0) >= AUTO_HOPS) {
-      return { error: `This message came through ${AUTO_HOPS} automatic hand-off sends in a row; to stop conversations passing work around without the user, it cannot send on automatically. Say in your reply what should be sent where.` }
+    if (r.style !== "handoff" && (r.sentFrom?.depth || 0) >= CAREFUL_HOPS) {
+      return { error: `Careful mode stops after ${CAREFUL_HOPS} consecutive sends. Tell the user what remains and wait for a new message.` }
     }
     // Waiting on a conversation in its own project would wait behind itself (one run changing a repo at a time).
     const wait = !!payload?.wait
@@ -1188,7 +1199,7 @@ export class Desk {
     const framed = `Message from another Agent Desk conversation ("${title}"${fromName ? `, project ${fromName}` : ""}), ${auto ? "sent automatically in hand-off mode (the user is away)" : "sent with the user's OK"}${p.wait ? ". Answer in your reply as usual: it goes back to that conversation by itself when you finish, so don't send it a message" : ""}:\n\n${p.message}`
     const text = target ? framed : `${p.start}\n\n---\n\n${framed}`
     const model = this.threadModel(target?.thread || r?.thread)
-    const res = this.send({ text, model, thread: target?.thread || null, project: p.project, from: { thread: r?.thread, request: a.request, title, ...(auto ? { auto: true, depth: (r?.sentFrom?.auto ? r.sentFrom.depth || 1 : 0) + 1 } : {}) }, noSteer: true })
+    const res = this.send({ text, model, thread: target?.thread || null, project: p.project, from: { thread: r?.thread, request: a.request, title, depth: (r?.sentFrom?.depth || 0) + 1, ...(auto ? { auto: true } : {}) }, noSteer: true })
     if (!res.ok) return res
     const sent = this.store.find(res.id)
     return { ok: true, answer: { sent: true, auto, id: res.id, thread: res.thread, fresh: !target, wait: p.wait, projectName: p.projectName,
@@ -1359,7 +1370,7 @@ export class Desk {
     for (const [id, m] of Object.entries(this.models)) { labels[id] = m.label; providers[id] = m.provider }
     for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
-      generatedAt: now(), requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
+      generatedAt: now(), today: localDay(), calendar: s.calendar || [], requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
       threadModels: Object.fromEntries([...new Set(s.requests.map((r) => r.thread))].map((t) => [t, this.threadModel(t)])),
       chosenModel: this.chosenModel(), wbItems: s.wbItems || {}, styles: Object.fromEntries([...new Set(s.requests.map((r) => r.thread))].map((t) => [t, this.threadStyle(t)])),
       autoCodex: s.autoCodex !== false, claudeLimit: this.limitUntil(), codexLimit: this.limitUntil("openai"), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,

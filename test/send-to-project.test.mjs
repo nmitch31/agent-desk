@@ -127,10 +127,12 @@ test("a conversation sends to another project's conversation with the person's O
     assert.equal(s.styles[careful.thread], "careful")
     assert.notEqual(careful.thread, mc.payload.target.thread)
 
-    // 10. A chain of automatic sends stops after three in a row.
+    // 10. Only Careful stops after three sends.
     desk.store.update(away.id, { sentFrom: { ...away.sentFrom, depth: 3 } })
     const plan = desk.sendPlan({ ...desk.store.find(away.id), style: "handoff" }, { project: "alpha", message: "and on" })
-    assert.match(plan.error, /3 automatic hand-off sends in a row/)
+    assert.equal(plan.project, "alpha")
+    assert.equal(careful.sentFrom.depth, 1)
+    assert.match(desk.sendPlan({ ...careful, sentFrom: { ...careful.sentFrom, depth: 3 } }, { project: "alpha", message: "and on" }).error, /3 consecutive sends/)
     await until((x) => !x.requests.some((r) => r.status === "queued" || r.status === "running"))
   } finally {
     desk.stopAll()

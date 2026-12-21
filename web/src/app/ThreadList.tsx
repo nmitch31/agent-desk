@@ -110,7 +110,7 @@ function Row({ t, project, selected, onSelect, now, unread }: { t: Thread; proje
           <span className="shrink-0 pt-0.5 text-[11px] text-muted-foreground tabular-nums">{ago(t.when, now).replace(" ago", "")}</span>
         </span>
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-          <StatusBadge r={t.chip} />
+          {!(t.archived && t.chip.status === "done") && <StatusBadge r={t.chip} />}
           {project && <Badge12 tone="violet" className="max-w-[10rem] truncate" title={`Project: ${project}`}>{project}</Badge12>}
           {t.needs && <Badge12 tone="amber" className="font-semibold">needs you · {t.needs.items.length}</Badge12>}
           {t.refused > 0 && <Badge12 tone="neutral" className="bg-red-500/10 text-red-700 dark:text-red-300" title="The permission mode refused actions in the last reply">refused · {t.refused}</Badge12>}

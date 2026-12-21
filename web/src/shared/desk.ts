@@ -95,7 +95,22 @@ export type Ask =
   | { id: string; at: string; kind: "send"; payload: { project: string; projectName: string; message: string; wait: boolean; pinned: boolean; start: string;
       target: { thread: string; title: string; at: string; busy: boolean; style?: "careful" | "handoff" } | null; mismatch?: "careful" | "handoff" } }
 
+export interface FollowUp {
+  id: string
+  thread: string
+  task: string
+  due: string
+  min?: number
+  max?: number
+  anchor?: string
+  end?: string
+  closed?: string
+  error?: string
+}
+
 export interface State {
+  calendar?: FollowUp[]
+  today?: string
   generatedAt: string
   requests: Request[] // newest first
   titles: Record<string, string>

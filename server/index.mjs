@@ -10,6 +10,7 @@ import { timingSafeEqual } from "node:crypto"
 import { pathToFileURL } from "node:url"
 
 import { loadConfig } from "./config.mjs"
+import { calendarAction } from "./calendar.mjs"
 import { Desk } from "./desk.mjs"
 import { openLink } from "./open.mjs"
 import { addPermissions, confirmKind, scopes } from "./permissions.mjs"
@@ -94,6 +95,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
   }
 
   const actions = {
+    "/api/calendar": (b) => calendarAction(desk, workbench, b),
     "/api/send": (b) => desk.send(b),
     "/api/stop": (b) => desk.stop(String(b.id || "")),
     "/api/review": (b) => desk.review(b),
