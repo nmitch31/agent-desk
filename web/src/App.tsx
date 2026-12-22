@@ -65,6 +65,7 @@ export default function App() {
   const [newProject, setNewProjectState] = useState(() => remembered("desk-project-new", ""))
   const setNewProject = (v: string) => { setNewProjectState(v); remember("desk-project-new", v) }
   // A new conversation's mode: Careful unless Hand off is picked for it (each conversation keeps its own).
+  const [newImprove, setNewImprove] = useState(false)
   const [newStyle, setNewStyle] = useState<"careful" | "handoff">("careful")
   const [listOpen, setListOpen] = usePanel("list")
   const [pane, setPane] = useState<"list" | "convo">(() => (location.hash.slice(1) ? "convo" : "list"))
@@ -196,14 +197,14 @@ export default function App() {
   }
   // A new conversation starts in the project picked for it; with the list filtered to one project, that one.
   const project = state.projects.some((p) => p.id === newProject) ? newProject : ""
-  const send = async (override?: string) => {
+  const send = async (override?: string, reviewed = false): Promise<boolean | undefined> => {
     const body = (override ?? text).trim()
     if ((!body && !pics.length) || sending) return
     const sentFrom = current
-    const done = () => { if (override === undefined) { saveDraft(sentFrom, ""); setTextState("") } }
+    const done = () => { if (override === undefined || reviewed) { saveDraft(sentFrom, ""); setTextState("") } }
     // The few commands the page handles itself, as the terminal does for its own window.
     const cmd = /^\/(clear|new|model|rename|start|end)(?:\s+([\s\S]*))?$/.exec(body)
-    if (cmd && !pics.length) {
+    if (!reviewed && cmd && !pics.length) {
       const arg = (cmd[2] || "").trim()
       if (cmd[1] === "start") {
         const starter = startOf(state, t ? t.project : project)
@@ -235,18 +236,19 @@ export default function App() {
     }
     setSending(true)
     try {
-      const res = await sendMessage(body, t && !t.workbench ? "" : model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })), newStyle)
+      const res = await sendMessage(body, t && !t.workbench ? "" : model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })), newStyle, newImprove)
       if (!res?.ok) return
       done()
       for (const p of pics) URL.revokeObjectURL(p.url)
       setPics([])
-      if (res.thread) { if (!t) setModelPick(null); setCurrent(res.thread); setPane("convo"); history.replaceState(null, "", `${location.pathname}#${res.thread}`) }
+      if (res.thread) { if (!t) { setModelPick(null); setNewImprove(false) } setCurrent(res.thread); setPane("convo"); history.replaceState(null, "", `${location.pathname}#${res.thread}`) }
       showFlash("Sent. It starts within a second.")
+      return true
     } finally { setSending(false) }
   }
   const composer = (
-    <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={pickModel} project={project} setProject={setNewProject} newStyle={newStyle} setNewStyle={setNewStyle}
-      flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
+    <Composer key={current || "new"} newImprove={newImprove} setNewImprove={setNewImprove} t={t} state={state} text={text} setText={setText} model={model} setModel={pickModel} project={project} setProject={setNewProject} newStyle={newStyle} setNewStyle={setNewStyle}
+      flash={flash} boxRef={box} onSend={async body => !!await send(body, body !== undefined)} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
       onCreate={async (prompt) => {
         setSending(true)
         try {
@@ -260,7 +262,7 @@ export default function App() {
       }}
       onStart={() => void send(startOf(state, project))} onEnd={() => t && void send(endOf(state, t.project))} />
   )
-  const startNew = () => { select(null); setModelPick(null); setNewStyle("careful"); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
+  const startNew = () => { select(null); setModelPick(null); setNewStyle("careful"); setNewImprove(false); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
 
   return (
     <TooltipProvider delay={300}>

@@ -16,6 +16,7 @@ import {
 } from "@/shared/workbench"
 import { PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
 import { WorkdirContext } from "./lib"
+import { usePromptReview } from "./usePromptReview"
 import { AutoCodexSwitch, ModeToggle } from "./Composer"
 import { LiveBar, MessageItem } from "./Message"
 import Select10 from "./ui/select-10"
@@ -148,7 +149,7 @@ export function WorkbenchItem({ wb, root, thread, threads, state, now, onBack }:
         <Notes wb={wb} />
         <ItemThread parts={parts} joined={joined} details={details} count={count} setCount={setCount} state={state} now={now}
           bottom={shell} />
-        <ItemComposer root={root} month={month} state={state} step={step} routes={!!wb.say_routes} waiting={!!(cur?.waiting && waiting)} visual={!!waiting?.visual} busy={!!wb.busy} thread={thread} discussing={wb.discussing.includes(step)} planning={!!wb.planning?.includes(step)} />
+        <ItemComposer key={month + ":" + root} root={root} month={month} state={state} step={step} routes={!!wb.say_routes} waiting={!!(cur?.waiting && waiting)} visual={!!waiting?.visual} busy={!!wb.busy} thread={thread} discussing={wb.discussing.includes(step)} planning={!!wb.planning?.includes(step)} />
       </div>
     </section>
   )
@@ -301,9 +302,21 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
   const clearPics = () => { for (const p of pics) URL.revokeObjectURL(p.url); setPics([]) }
   // Only a Claude turn takes messages mid-run; while a Codex second opinion works, Discuss and Adjust queue behind it.
   const working = thread?.items.find((r) => r.status === "running" && r.provider !== "openai")
-  const go = async (how: "steer" | "say" | "wrong") => {
-    const body = text.trim()
-    if (!body || sending) return
+  const prompt = usePromptReview(!!item?.improve, async improve =>
+    !!(await saveWbItem(month, root, { improve }))?.ok, text, sending)
+  const [action, setAction] = useState<"steer" | "say" | "wrong">("say")
+  const [target, setTarget] = useState("")
+  const destination = [step, thread?.id, working?.id].join(":")
+  const go = async (how: typeof action, reviewed?: string) => {
+    const body = (reviewed ?? text).trim()
+    if (!body || sending) return false
+    if (reviewed === undefined && prompt.active) {
+      setAction(how)
+      setTarget(destination)
+      void prompt.generate()
+      return false
+    }
+    if (reviewed !== undefined && (target !== destination || (how === "wrong" && busy))) return false
     setSending(true)
     try {
       const attach = pics.map(({ name, type, data }) => ({ name, type, data }))
@@ -312,10 +325,11 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
       else {
         // Discuss and Adjust are started by the workbench: the pictures go to the desk first, then by name.
         const uploaded = attach.length ? await uploadImages(attach) : []
-        if (!uploaded) return
+        if (!uploaded) return false
         res = await wbChoose(step, how, body, uploaded)
       }
       if (res?.ok) { setText(""); clearPics() }
+      return !!res?.ok
     } finally { setSending(false) }
   }
   const label = working
@@ -350,6 +364,8 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
           careful={`${root} in Careful mode: its turns can stop and ask you (question cards). Applies from its next turn.`}
           handoff={`${root} in Hand off mode: its turns never stop to ask; they make the cautious choice and list what needs you, with no time limit. Approve, Tested/Confirmed and Undo still wait for you. Applies from its next turn.`} />
         <AutoCodexSwitch state={state} />
+        {prompt.toggle}
+        {prompt.review(body => go(action, body), action === "wrong" ? "Adjust" : action === "steer" ? "Send now" : routes ? "Send" : "Discuss")}
         <Select10 label="Model" value={item?.model || "default"} onValueChange={(v) => void saveWbItem(month, root, { model: v === "default" ? "" : v })}
           groups={[{ label: "Workbench", options: [{ value: "default", label: "Workbench default" }] },
             { label: "Claude (Claude Code)", options: Object.entries(state.models).filter(([v]) => (state.providers[v] || "claude") === "claude").map(([value, label]) => ({ value, label })) }]}
@@ -357,10 +373,10 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
         {discussing && !working && <span className="text-xs text-muted-foreground">{planning ? "A plan is being made for this step." : "A discussion turn is queued for this step."}</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {working ? (
-            <Button type="submit" disabled={!text.trim() || sending} className="rounded-full px-4">Send now</Button>
+            <Button type="submit" disabled={!text.trim() || sending} className="rounded-full px-4">{prompt.active ? "Improve prompt" : "Send now"}</Button>
           ) : routes ? (
             <Button type="submit" disabled={!text.trim() || sending} className="rounded-full px-4"
-              title="The agent reads your message like any conversation: a question or plan gets an answer (and an updated plan); telling it to do the work or change it starts that">Send</Button>
+              title="The agent reads your message like any conversation: a question or plan gets an answer (and an updated plan); telling it to do the work or change it starts that">{prompt.active ? "Improve prompt" : "Send"}</Button>
           ) : (<>
             {waiting && (
               <Button type="button" variant="outline" disabled={!text.trim() || sending || busy} className="rounded-full px-4"

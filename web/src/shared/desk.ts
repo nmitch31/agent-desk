@@ -122,7 +122,7 @@ export interface State {
   threadModels: Record<string, string>
   chosenModel: string
   styles: Record<string, "careful" | "handoff"> // each conversation's Careful / Hand off mode
-  wbItems: Record<string, { style?: "careful" | "handoff"; model?: string }> // each workbench item's own mode and model, by "<month>:<item>"
+  wbItems: Record<string, { improve?: boolean; style?: "careful" | "handoff"; model?: string }> // each workbench item's own mode and model, by "<month>:<item>"
   autoCodex: boolean // automatic switching in either direction
   codexLimit: string | null
   claudeLimit: string | null // when Claude's usage limit resets, while it is known and still ahead
@@ -135,7 +135,7 @@ export interface State {
   codex: string | null // the Codex model for second opinions and taking over (null: Codex is not set up)
   projects: Project[]
   endText: string // End session's standard closer, for a conversation without a project
-  meta: Record<string, { workbench?: { month: string; item: string }; handoverFrom?: string; handoverTo?: string; style?: "careful" | "handoff" }> // per conversation
+  meta: Record<string, { improve?: boolean; workbench?: { month: string; item: string }; handoverFrom?: string; handoverTo?: string; style?: "careful" | "handoff" }> // per conversation
   workbench: { online: boolean; month?: string; label?: string; project?: string }
 }
 

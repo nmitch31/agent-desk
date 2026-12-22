@@ -2,11 +2,12 @@
 import { useEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react"
 import { Archive, ArchiveRestore, ArrowUp, Flag, ImagePlus, Keyboard, Play, ShieldPlus } from "lucide-react"
 
+import { usePromptReview } from "./usePromptReview"
 import { NewProject } from "./NewProject"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { local, type State, type Thread } from "@/shared/desk"
-import { archive, flash as showFlash, saveAutoCodex, saveStyle } from "@/shared/actions"
+import { archive, flash as showFlash, saveAutoCodex, saveImprove, saveStyle } from "@/shared/actions"
 import { cn } from "@/lib/utils"
 import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
 import { endOf, lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
@@ -73,7 +74,7 @@ export function AutoCodexSwitch({ state }: { state: State }) {
   )
 }
 
-export function Composer({ t, state, text, setText, model, setModel, project, setProject, newStyle, setNewStyle, flash, boxRef, onSend, sending, onArchived, pics, setPics, onCreate, onStart, onEnd }: {
+export function Composer({ newImprove, setNewImprove, t, state, text, setText, model, setModel, project, setProject, newStyle, setNewStyle, flash, boxRef, onSend, sending, onArchived, pics, setPics, onCreate, onStart, onEnd }: {
   t: Thread | null
   state: State
   text: string
@@ -86,7 +87,9 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
   setNewStyle: (v: "careful" | "handoff") => void
   flash: string | null
   boxRef: RefObject<HTMLTextAreaElement | null>
-  onSend: () => void
+  newImprove: boolean
+  setNewImprove: (on: boolean) => void
+  onSend: (body?: string) => Promise<boolean>
   sending: boolean
   onArchived: () => void
   pics: Pic[]
@@ -110,7 +113,16 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
   // box, Tab fills it in (then edit or send it). Gone once you type, or once anything newer is sent.
   const suggestion = t && !t.workbench && !t.active && t.last.status === "done" ? t.last.suggestion || "" : ""
   const useSuggestion = () => { setText(suggestion); boxRef.current?.focus() }
-  const send = () => { if ((text.trim() || pics.length) && !sending) onSend() }
+  const prompt = usePromptReview(t ? !!state.meta[t.id]?.improve : newImprove, async on => {
+    if (t) return !!(await saveImprove(t.id, on))?.ok
+    setNewImprove(on)
+    return true
+  }, text, sending)
+  const send = () => {
+    if (!canSend) return
+    if (prompt.active) void prompt.generate()
+    else void onSend()
+  }
   const canSend = (!!text.trim() || pics.length > 0) && !sending
 
   // Pictures: pasted into the box, dropped on it, or picked with the button.
@@ -136,6 +148,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
   const working = t?.items.find((r) => r.status === "running")
   const steer = !!working && working.provider !== "openai" && working.model === model && !t?.items.some((r) => r.status === "queued")
 
+  const sendLabel = prompt.active ? "Improve prompt" : steer ? "Send now" : "Send"
   return (
     <form
       onSubmit={(e) => { e.preventDefault(); send() }}
@@ -202,7 +215,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
           }}
           className="pr-12"
         />
-        <Button type="submit" size="icon-sm" disabled={!canSend} aria-label="Send" title="Send (Enter)"
+        <Button type="submit" size="icon-sm" disabled={!canSend} aria-label={sendLabel} title={sendLabel + " (Enter)"}
           className="absolute right-2 bottom-2 rounded-full">
           <ArrowUp className="size-4" />
         </Button>
@@ -228,6 +241,8 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
         )}
         {!t?.workbench && <ModeSwitch t={t} newStyle={newStyle} setNewStyle={setNewStyle} />}
         <AutoCodexSwitch state={state} />
+        {prompt.toggle}
+        {prompt.review(onSend, steer ? "Send now" : "Send")}
         <Select10 label="Model" value={model} onValueChange={setModel}
           groups={modelOptions(state.models, state.providers)} title="Applies only to this conversation. You can change it between messages." />
         <input ref={fileRef} type="file" accept={PIC_TYPES.join(",")} multiple hidden
@@ -259,7 +274,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
             : <Button type="button" variant="ghost" size="xs" className="gap-1 text-muted-foreground" disabled={t.active}
                 title={t.active ? "Wait for it to finish first" : "Move this conversation to Archived; a follow-up brings it back"}
                 onClick={async () => { const res = await archive(t.id, true); if (res?.ok) onArchived() }}><Archive className="size-3.5" /> Archive</Button>)}
-          <Button type="submit" disabled={!canSend} className="rounded-full px-4">{sending ? "Sending..." : steer ? "Send now" : "Send"}</Button>
+          <Button type="submit" disabled={!canSend} className="rounded-full px-4">{sending ? "Sending..." : sendLabel}</Button>
         </div>
       </div>
     </form>

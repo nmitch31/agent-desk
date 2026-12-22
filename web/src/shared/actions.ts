@@ -23,11 +23,13 @@ async function act(url: string, payload: Record<string, unknown>): Promise<Resul
   }
 }
 
+export const improvePrompt = (text: string) => act("/api/improve-prompt", { text }) as Promise<(Result & { draft?: string }) | null>
+export const saveImprove = (thread: string, improve: boolean) => act("/api/improve-setting", { thread, improve })
 export const draftProject = (summary: string) => act("/api/project-draft", { summary }) as Promise<(Result & { draft?: string }) | null>
 
 export interface Attachment { name: string; type: string; data: string } // data: base64, no "data:" prefix
-export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = [], style: "careful" | "handoff" = "careful") =>
-  act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(thread ? {} : { style }), ...(images.length ? { images } : {}) })
+export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = [], style: "careful" | "handoff" = "careful", improve = false) =>
+  act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(thread ? {} : { style, improve }), ...(images.length ? { images } : {}) })
 // Pictures saved on the desk first, for a turn another program starts (the workbench's Discuss and Adjust).
 export async function uploadImages(images: Attachment[]): Promise<Picture[] | null> {
   const res = await act("/api/upload", { images })
@@ -39,7 +41,7 @@ export const answerSend = (id: string, allow: boolean, reason = "", fresh = fals
 export const answerPermission = (id: string, allow: boolean, reason = "") => act("/api/answer", { id, allow, reason })
 export const saveStyle = (style: "careful" | "handoff", thread: string) => act("/api/style", { style, thread })
 // A workbench item's own mode or model (its next turns use them; model "" = the workbench's default).
-export const saveWbItem = (month: string, item: string, patch: { style?: "careful" | "handoff"; model?: string }) => act("/api/wb-item", { month, item, ...patch })
+export const saveWbItem = (month: string, item: string, patch: { improve?: boolean; style?: "careful" | "handoff"; model?: string }) => act("/api/wb-item", { month, item, ...patch })
 export const saveModel = (thread: string, model: string) => act("/api/model", { thread, model })
 export const saveTitle = (thread: string, title: string) => act("/api/title", { thread, title })
 export const openFile = (path: string, base: string) => act("/api/open", { path, base })

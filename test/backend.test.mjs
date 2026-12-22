@@ -6,6 +6,52 @@ import { join } from "node:path"
 import test from "node:test"
 import { loadConfig } from "../server/config.mjs"
 import { createDesk } from "../server/index.mjs"
+import { Store } from "../server/store.mjs"
+
+test("prompt review drafts only the supplied text and never starts a task", async t => {
+  const { desk, server, store } = fixture(t)
+  const base = await serve(server)
+  const post = async (text, headers = { "X-Desk": "1" }) => fetch(base + "/api/improve-prompt",
+    { method: "POST", headers, body: JSON.stringify({ text, images: ["private"], thread: "ignored" }) })
+  const original = "Can you explain @img1 without changing anything?"
+  let calls = 0
+  desk.noTools = async (prompt, input, timeout) => {
+    calls++
+    assert.equal(input, original)
+    assert.match(prompt, /Never invent/)
+    assert.equal(timeout, 120000)
+    return "Explain @img1. Make no changes."
+  }
+  assert.equal((await post(original, {})).status, 403)
+  assert.equal((await post(" ")).status, 400)
+  assert.deepEqual(await (await post(original)).json(), { ok: true, draft: "Explain @img1. Make no changes." })
+  assert.equal(calls, 1)
+  desk.noTools = async () => ""
+  assert.equal((await post(original)).status, 400)
+  assert.equal(store.requests.length, 0)
+  assert.equal(store.revision, 0)
+})
+
+test("prompt switches persist independently and do not intercept normal sends", async t => {
+  const { desk, server, store } = fixture(t)
+  const base = await serve(server)
+  desk.pump = () => {}
+  const post = async (path, data) => (await fetch(base + "/api/" + path, {
+    method: "POST", headers: { "X-Desk": "1" }, body: JSON.stringify(data)
+  })).json()
+  const { thread } = await post("send", { text: "Reviewed", improve: true })
+  const other = await post("send", { text: "Ordinary" })
+  assert.equal(new Store(store.dir).state.meta[thread].improve, true)
+  assert.equal(store.state.meta[other.thread].improve, undefined)
+  assert.equal((await post("improve-setting", { thread, improve: "false" })).ok, false)
+  assert.equal((await post("improve-setting", { thread: "missing", improve: true })).ok, false)
+  assert.equal((await post("improve-setting", { thread, improve: false })).ok, true)
+  await post("wb-item", { month: "2026-12", item: "P2b", improve: true })
+  const saved = new Store(store.dir).state
+  assert.equal(saved.meta[thread].improve, false)
+  assert.equal(saved.wbItems["2026-12:P2"].improve, true)
+  assert.deepEqual(saved.requests.map(r => r.text), ["Reviewed", "Ordinary"])
+})
 
 function fixture(t, token = "") {
   const dir = mkdtempSync(join(tmpdir(), "desk-backend-"))

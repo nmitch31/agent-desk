@@ -12,7 +12,7 @@ import { otherCodexHooks } from "./codex-hooks.mjs"
 import { deskSettingsFile } from "./permissions.mjs"
 import { END_TEXT, endText, startText } from "./config.mjs"
 import { isRunProcess, killTree, resolveCommand } from "./platform.mjs"
-import { BRIEF, setup } from "./project-draft.mjs"
+import { BRIEF, IMPROVE, setup } from "./project-draft.mjs"
 import { codexContext, linksFrom, modelLabel, needsFromReply, readProgress, ruleFor, short, toolDetail } from "./progress.mjs"
 
 const LIST_CUT = 600 // characters of each reply sent with the list; the page fetches the rest per message
@@ -262,7 +262,7 @@ export class Desk {
     this.pump()
   }
 
-  send({ text, model, thread, project, images, from, noSteer = false, style }) {
+  send({ text, model, thread, project, images, from, noSteer = false, style, improve }) {
     const pics = this.checkImages(images)
     if (pics.error) return { ok: false, message: pics.error }
     let body = String(text || "").trim()
@@ -296,7 +296,7 @@ export class Desk {
     const saved = this.saveImages(id, pics.list)
     // Careful / Hand off belongs to the conversation (the user, 2026-12-16). A new one takes the mode picked on the page
     // (Careful unless Hand off was picked), or, when another conversation opened it, that conversation's mode.
-    if (!thread) this.store.state.meta[threadId] = { ...this.store.state.meta[threadId], model: pick, style: from?.thread ? this.threadStyle(from.thread) : style === "handoff" ? "handoff" : "careful" }
+    if (!thread) this.store.state.meta[threadId] = { ...this.store.state.meta[threadId], ...(improve === true ? { improve } : {}), model: pick, style: from?.thread ? this.threadStyle(from.thread) : style === "handoff" ? "handoff" : "careful" }
     const away = this.threadStyle(threadId) === "handoff"
     this.store.add({ id, thread: threadId, text: body, ...(saved.length ? { images: saved } : {}), model: pick, provider: this.models[pick].provider, at: now(), status: "queued", ...(away ? { style: "handoff" } : {}), ...(where ? { project: where } : {}), ...(from ? { sentFrom: from } : {}) })
     this.pump()
@@ -672,11 +672,12 @@ export class Desk {
   // A workbench item's own settings (the user, 2026-12-17): its mode (Careful / Hand off) and the Claude model its
   // next turns run on ("" = the workbench's default). They cover every step and part of the item, and a part that
   // starts later; they apply from the item's next turn.
-  setItem({ month, item, style, model }) {
+  setItem({ month, item, style, model, improve }) {
     const key = wbKey({ month: String(month || ""), item: String(item || "") })
     if (!key) return { ok: false, message: "Which workbench item?" }
     const s = this.store.state
     const cur = { ...(s.wbItems ||= {})[key] }
+    if (typeof improve === "boolean") cur.improve = improve
     if (style !== undefined) {
       if (style !== "careful" && style !== "handoff") return { ok: false, message: "Unknown mode." }
       cur.style = style
@@ -1155,6 +1156,25 @@ export class Desk {
       this.makeTitle(r)
     }
     this.onChange()
+  }
+
+  setImprove({ thread, improve }) {
+    if (typeof improve !== "boolean" || typeof thread !== "string" || !this.store.thread(thread).length) {
+      return { ok: false, message: "Choose a conversation and an on or off setting." }
+    }
+    const meta = this.store.state.meta
+    const wb = meta[thread]?.workbench
+    if (wb) return this.setItem({ ...wb, improve })
+    meta[thread] = { ...meta[thread], improve }
+    this.store.save()
+    return { ok: true }
+  }
+
+  async improvePrompt({ text }) {
+    if (typeof text !== "string" || !text.trim()) return { ok: false, message: "Type a message first." }
+    const draft = await this.noTools(IMPROVE, text.trim(), 120000)
+    if (!draft?.trim()) return { ok: false, message: "Haiku couldn't draft the prompt. Check your Claude sign-in or usage limit." }
+    return { ok: true, draft: draft.trim() }
   }
 
   async projectDraft({ summary }) {

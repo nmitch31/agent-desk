@@ -123,13 +123,15 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
 
   const actions = {
     "/api/calendar": (b) => calendarAction(desk, workbench, b),
+    "/api/improve-prompt": (b) => desk.improvePrompt(b),
+    "/api/improve-setting": (b) => desk.setImprove(b),
     "/api/project-draft": (b) => desk.projectDraft(b),
     "/api/send": (b) => desk.send(b),
     "/api/stop": (b) => desk.stop(String(b.id || "")),
     "/api/review": (b) => desk.review(b),
     "/api/overflow": (b) => desk.overflow({ id: b.id }),
     "/api/handover": (b) => desk.handover(b),
-    "/api/wb-item": (b) => desk.setItem({ month: b.month, item: b.item, ...(b.style !== undefined ? { style: String(b.style) } : {}), ...(b.model !== undefined ? { model: String(b.model) } : {}) }),
+    "/api/wb-item": (b) => desk.setItem({ month: b.month, item: b.item, improve: b.improve, ...(b.style !== undefined ? { style: String(b.style) } : {}), ...(b.model !== undefined ? { model: String(b.model) } : {}) }),
     "/api/autocodex": (b) => desk.setAutoCodex(b.on !== false),
     "/api/answer": (b) => desk.answer(b),
     "/api/upload": (b) => desk.uploadOnly(b),
