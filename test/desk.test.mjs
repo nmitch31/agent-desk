@@ -362,11 +362,12 @@ describe("desk end to end with a fake claude", () => {
     assert.match(full.result, /answered by another model[\s\S]*alpha task[\s\S]*Done \(new\): alpha task[\s\S]*new message:\nbeta task/)
     assert.equal(full.steps[0].tool, "Bash")
 
-    // A second OpenAI message resumes the Codex session and repeats nothing.
+    // Resume with the current mode, without repeating history or the full startup prompt.
     const c = await (await post("/api/send", { text: "gamma task", model: "gpt-test", thread: a.thread })).json()
     await until((s) => s.requests.find((r) => r.id === c.id)?.status === "done")
     const third = (await (await fetch(`${base}/api/request/${c.id}`)).json()).result
-    assert.match(third, /^Codex resumed \[exec resume .* 0a1b2c3d-0000-7000-8000-00000000c0de -\] saw: gamma task$/)
+    assert.match(third, /^Codex resumed \[exec resume .* 0a1b2c3d-0000-7000-8000-00000000c0de -\] saw: Agent Desk settings .*mcp__desk__ask_user[\s\S]*gamma task$/)
+    assert.doesNotMatch(third, /alpha task|beta task|You are running inside Agent Desk/)
 
     // Back on Claude: its own session resumes, and it is told what Codex did meanwhile.
     const d = await (await post("/api/send", { text: "delta task", model: "sonnet", thread: a.thread })).json()

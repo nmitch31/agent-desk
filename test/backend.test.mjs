@@ -65,6 +65,37 @@ function fixture(t, token = "") {
   return made
 }
 
+test("resuming Codex refreshes question instructions in both directions without opening new sessions", t => {
+  const { desk, store } = fixture(t)
+  desk.askUrl = "http://127.0.0.1"
+  const base = { thread: "conversation", provider: "openai", model: "gpt-test", text: "continue" }
+  store.add({ ...base, id: "one", session: "existing", status: "done" })
+  const away = store.add({ ...base, id: "two", style: "handoff" })
+  const prompt = desk.prompt(away)
+  assert.match(prompt, /No user question cards/)
+  assert.match(prompt, /Do not stop to wait/)
+  assert.doesNotMatch(prompt, /mcp__desk__ask_user|confirms each send/)
+  assert.match(desk.codexArgs(away).join(" "), /DESK_TOOLS="send"/)
+  store.update("two", { session: "existing", status: "done" })
+  const back = store.add({ ...base, id: "three" })
+  assert.match(desk.prompt(back), /Careful mode.*mcp__desk__ask_user/)
+  assert.doesNotMatch(desk.prompt(back), /No user question cards/)
+  assert.match(desk.codexArgs(back).join(" "), /DESK_TOOLS="page"/)
+  assert.equal(desk.codexArgs(back).at(-2), "existing")
+})
+
+test("a finished Hand off reply cannot leave a phantom question card unexplained", t => {
+  const { desk, store } = fixture(t)
+  const result = "I’ve sent these choices through the question tool. I’ll wait for your answers."
+  const row = store.add({ id: "abc123", thread: "t", style: "handoff", status: "done", result })
+  assert.match(desk.snapshot().requests[0].result, /No question card was sent/)
+  assert.match(desk.detail(row.id).result, /Reply in this conversation/)
+  assert.equal(row.result, result)
+  assert.equal(desk.shown({ ...row, style: "careful" }).result, result)
+  const ordinary = "No questions were sent through the question tool."
+  assert.equal(desk.shown({ ...row, result: ordinary }).result, ordinary)
+})
+
 async function serve(server) {
   server.listen(0, "127.0.0.1")
   await once(server, "listening")

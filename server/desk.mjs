@@ -127,7 +127,9 @@ const WB_HANDOFF_NOTE = "The user is away (Hand off mode): nobody can answer a q
 // Which workbench item a conversation belongs to, as "<month>:<item>". A step's id is its item's id plus letters
 // (P16b, P16c belong to P16), and the item's settings cover all its steps and parts.
 export const wbKey = (w) => (w?.month && w?.item ? `${w.month}:${String(w.item).replace(/[a-z]+$/, "")}` : "")
-const ASK_NOTE = "To ask the user a multiple-choice question when you are blocked on a decision that is genuinely theirs, use the mcp__desk__ask_user tool (AskUserQuestion is not available here). It shows the question in Agent Desk and waits for their answer."
+const ASK_NOTE = "Careful mode. For a decision that requires the user, use mcp__desk__ask_user for multiple-choice questions and wait for its answer. Only that tool opens an Agent Desk question card. Never use request_user_input_async or AskUserQuestion for this. If unavailable or unsuccessful, ask directly in your final reply and stop. Never claim a card is pending in a finished reply."
+const NO_CARD = "Hand off mode. No user question cards are available this turn. Do not call native question tools or claim questions were sent. Continue all safe work without waiting. Leave actions requiring approval undone and list outstanding decisions with options under ## What you need to do, for a normal chat reply."
+const CARD_CLAIM = /\bI(?:['’]ve| have)? (?:just )?(?:sent|submitted|posted|asked)\b[^\n.!?]{0,120}\b(?:question (?:tool|card)|(?:mcp__desk__)?ask_user|request_user_input(?:_async)?)\b/i
 // Page Claude runs in Careful mode also get send_to_project (a message to another project's conversation).
 const SEND_NOTE = "When work or a question belongs to another project (for example a prompt meant for another project's session), use the mcp__desk__send_to_project tool instead of printing a prompt for the user to copy and paste: the user confirms each send in Agent Desk, and the desk picks that project's idle conversation or starts a new one. Write the message so it stands on its own. Set wait when you need the other conversation's reply to carry on."
 // Hand off mode: the same tool, sent at once (the user said yes, 2026-12-08). Its rules say never send on the user's
@@ -849,7 +851,22 @@ export class Desk {
       text = [r.profile.systemPrompt, "Use only the Workbench MCP tools for commands and file changes (edit_file for changes to existing files). Work from the existing item state, preserve partial work, and use the supplied result schema. Report any blocked work accurately.",
         ruleText && `The rules and brief this item's conversation started with (sent to Claude in full; every later turn, including the one below, works under them):\n\n${ruleText}`,
         text].filter(Boolean).join("\n\n---\n\n")
-    } else if (provider === "openai" && !from) text = `${this.systemPrompt(r)}${this.askToken(r) ? `\n\n${sendNote(r)}` : ""}${pushNote(this.project(r.project))}\n\n---\n\n${text}`
+    } else if (provider === "openai") {
+      // A resumed session remembers its first mode, even after the user changes the switch.
+      // Use the mode captured at enqueue time, just like the MCP tool list for this run.
+      const page = !!this.askToken(r)
+      const away = r.style === "handoff"
+      const previous = earlier[from - 1]
+      const refresh = !previous || previous.readOnly || previous.profile || (previous.style === "handoff") !== away
+      const notes = []
+      if (refresh) notes.push(this.systemPrompt(r))
+      if (page) {
+        notes.push("Agent Desk settings for this turn supersede earlier modes. " + (away ? NO_CARD : ASK_NOTE))
+        if (refresh) notes.push(sendNote(r))
+      }
+      if (refresh) notes.push(pushNote(this.project(r.project)))
+      text = [...notes.filter(Boolean), text].join("\n\n---\n\n")
+    }
     if (this.providerOf(r) === "openai" && workbench) text = calendarNote() + "\n\n" + text
     if (this.providerOf(r) === "openai" && r.images?.length && /@img\d+\b/i.test(r.text)) {
       // Codex accepts images separately via ordered -i arguments. Use the saved names, even for duplicate uploads.
@@ -975,7 +992,7 @@ export class Desk {
     const args = ["-p", "--model", r.model, "--input-format", "stream-json", "--output-format", "stream-json", "--replay-user-messages",
       "--verbose", "--include-partial-messages", "--prompt-suggestions",
       "--permission-mode", this.config.permissionMode, "--append-system-prompt", !this.askToken(r) ? this.systemPrompt(r)
-        : r.style === "handoff" ? `${this.systemPrompt(r)}\n\n${SEND_NOTE_HANDOFF}` : `${this.systemPrompt(r)}\n\n${ASK_NOTE}\n\n${SEND_NOTE}`]
+        : r.style === "handoff" ? `${this.systemPrompt(r)}\n\n${NO_CARD}\n\n${SEND_NOTE_HANDOFF}` : `${this.systemPrompt(r)}\n\n${ASK_NOTE}\n\n${SEND_NOTE}`]
     if (this.config.effort) args.push("--effort", this.config.effort)
     // Rules added from the page for "this desk's runs only" (permissions.mjs).
     if (existsSync(deskSettingsFile(this.config))) args.push("--settings", deskSettingsFile(this.config))
@@ -1477,6 +1494,10 @@ export class Desk {
   shown(r) {
     const row = { ...r, pid: undefined, session: undefined, shown: undefined, profile: undefined, cwd: undefined, structuredOutput: undefined }
     if (r.shown) row.text = r.shown
+    // Clarify even older completed replies without editing stored history or future model context.
+    if (r.style === "handoff" && r.status === "done" && r.result && CARD_CLAIM.test(r.result)) {
+      row.result = "**Agent Desk:** This turn finished in Hand off mode. No question card was sent. Reply in this conversation with your choices.\n\n" + r.result
+    }
     if (r.profile) row.run = { kind: r.profile.kind, readOnly: r.profile.readOnly }
     else if (r.chat) row.run = { kind: "chat", readOnly: false }
     return row
