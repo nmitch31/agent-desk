@@ -1,6 +1,7 @@
 // Settings come from environment variables (or a .env-style `desk.env` next to package.json), with safe defaults.
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { modelLabel } from "./progress.mjs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -78,8 +79,22 @@ export function loadConfig(env = process.env) {
   if (!loopback && !config.token) {
     throw new Error(`DESK_HOST is ${config.host}, which other machines can reach, but DESK_TOKEN is empty. Set DESK_TOKEN to a long random string first.`)
   }
-  config.models = { ...CLAUDE_MODELS, ...openaiModels(env, config) }
+  config.models = { ...CLAUDE_MODELS, ...claudeVersions(config), ...openaiModels(env, config) }
   config.codexModel = codexModel(env, config)
+  // Keep existing selections through partial cache writes. Never launch a CLI on a page poll.
+  let nextCheck = Date.now() + 60000
+  config.refreshModels = (now = Date.now()) => {
+    if (now < nextCheck) return false
+    nextCheck = now + 60000
+    const candidates = { ...claudeVersions(config), ...(config.codexModel ? openaiModels(env, config, false) : {}) }
+    let changed = false
+    for (const [id, model] of Object.entries(candidates)) {
+      if (Object.hasOwn(config.models, id)) continue
+      config.models[id] = model
+      changed = true
+    }
+    return changed
+  }
   config.projectsFile = resolve(tilde(env.DESK_PROJECTS || join(ROOT, "projects.json")))
   config.projects = loadProjects(config.projectsFile)
   return config
@@ -129,9 +144,32 @@ export function loadProjects(file) {
 // Every model the page offers: alias -> { label, provider, window? }. Claude models run through `claude -p`, OpenAI
 // models through `codex exec`, each on that CLI's own sign-in.
 export const CLAUDE_MODELS = {
-  opus: { label: "Opus", provider: "claude" },
-  sonnet: { label: "Sonnet", provider: "claude" },
-  haiku: { label: "Haiku", provider: "claude" },
+  opus: { label: "Opus (auto)", provider: "claude" },
+  sonnet: { label: "Sonnet (auto)", provider: "claude" },
+  haiku: { label: "Haiku (auto)", provider: "claude" },
+}
+
+function claudeVersions(config) {
+  const dir = join(config.claudeHome, "cache", "model-catalog")
+  let latest
+  try {
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith("-cc.json")) continue
+      try {
+        const entry = JSON.parse(readFileSync(join(dir, file), "utf8"))
+        if (entry?.catalog?.surface === "cc" && Array.isArray(entry.catalog.config?.models)
+          && (!latest || entry.fetchedAt > latest.fetchedAt)) latest = entry
+      } catch { /* cache being rewritten */ }
+    }
+  } catch { /* no local catalog yet */ }
+  const found = {}
+  for (const m of latest?.catalog.config.models || []) {
+    if (!m || m.disabled || !["main", "overflow"].includes(m.section) ||
+        typeof m.id !== "string" || !/^claude-[a-z][a-z0-9-]*-\d+$/.test(m.id)) continue
+    found[m.id] = { label: modelLabel(m.id), provider: "claude" }
+  }
+  if (!latest) found["claude-opus-5-6"] = { label: "Opus 5.6", provider: "claude" }
+  return found
 }
 
 // The Codex model that gives second opinions and takes over when Claude hits its usage limit: DESK_CODEX_MODEL, else the
@@ -148,7 +186,7 @@ function codexModel(env, config) {
 
 // OpenAI models appear only when the Codex CLI is installed. DESK_OPENAI_MODELS names them ("gpt-x=GPT X, gpt-y");
 // otherwise the list is the one the Codex CLI itself shows, read from its models cache. DESK_OPENAI_MODELS=off hides them.
-function openaiModels(env, config) {
+function openaiModels(env, config, probeCli = true) {
   const setting = (env.DESK_OPENAI_MODELS || "").trim()
   if (setting.toLowerCase() === "off") return {}
   const found = {}
@@ -160,12 +198,12 @@ function openaiModels(env, config) {
   }
   let cache = []
   try { cache = JSON.parse(readFileSync(join(config.codexHome, "models_cache.json"), "utf8")).models || [] } catch { /* no cache */ }
-  for (const m of cache) {
-    if (!m || typeof m.slug !== "string") continue
+  for (const m of Array.isArray(cache) ? cache : []) {
+    if (!m || typeof m.slug !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(m.slug)) continue
     if (found[m.slug]) found[m.slug].window = Number(m.context_window) || undefined
     else if (!setting && m.visibility === "list") found[m.slug] = { label: m.display_name || m.slug, provider: "openai", window: Number(m.context_window) || undefined }
   }
-  if (!Object.keys(found).length) return {}
+  if (!probeCli || !Object.keys(found).length) return found
   try {
     const [program, ...lead] = resolveCommand(config.codex)
     const probe = spawnSync(program, [...lead, "--version"], { timeout: 10000, stdio: "ignore", windowsHide: true })

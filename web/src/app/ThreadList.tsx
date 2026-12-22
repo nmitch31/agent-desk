@@ -5,6 +5,7 @@ import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { ago, type Filter, type Project, type Thread } from "@/shared/desk"
+import { threadModels } from "./threadModels"
 import { ctxTone } from "./lib"
 import { FoldButton } from "./panels"
 import { StatusBadge, ThreadMark } from "./parts"
@@ -89,6 +90,7 @@ export function ThreadList({ top, threads, shown, filter, onFilter, current, onS
 
 function Row({ t, project, selected, onSelect, now, unread }: { t: Thread; project: string; selected: boolean; onSelect: (id: string) => void; now: number; unread: number }) {
   const running = t.items.some((r) => r.status === "running")
+  const models = threadModels(t.items)
   return (
     <button
       type="button"
@@ -111,6 +113,11 @@ function Row({ t, project, selected, onSelect, now, unread }: { t: Thread; proje
         </span>
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
           {!(t.archived && t.chip.status === "done") && <StatusBadge r={t.chip} />}
+          {models.map(({ label, active }) => (
+            <Badge12 key={label} tone={active ? "sky" : "neutral"} live={active}
+              className="h-auto min-h-5 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]"
+              title={active ? "Running on " + label : label}>{label}</Badge12>
+          ))}
           {project && <Badge12 tone="violet" className="max-w-[10rem] truncate" title={`Project: ${project}`}>{project}</Badge12>}
           {t.needs && <Badge12 tone="amber" className="font-semibold">needs you · {t.needs.items.length}</Badge12>}
           {t.refused > 0 && <Badge12 tone="neutral" className="bg-red-500/10 text-red-700 dark:text-red-300" title="The permission mode refused actions in the last reply">refused · {t.refused}</Badge12>}

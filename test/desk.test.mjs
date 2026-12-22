@@ -888,8 +888,11 @@ describe("config", () => {
   })
 
   it("hides OpenAI models when the Codex CLI is missing or switched off", () => {
-    assert.deepEqual(Object.keys(loadConfig({ DESK_CODEX: "/nonexistent/codex", DESK_OPENAI_MODELS: "gpt-x" }).models), ["opus", "sonnet", "haiku"])
-    assert.deepEqual(Object.keys(loadConfig({ DESK_CODEX: FAKE_CODEX, DESK_OPENAI_MODELS: "off" }).models), ["opus", "sonnet", "haiku"])
+    for (const env of [{ DESK_CODEX: "/nonexistent/codex", DESK_OPENAI_MODELS: "gpt-x" }, { DESK_CODEX: FAKE_CODEX, DESK_OPENAI_MODELS: "off" }]) {
+      const { models } = loadConfig(env)
+      for (const alias of ["opus", "sonnet", "haiku"]) assert.ok(models[alias])
+      assert.ok(Object.values(models).every(m => m.provider === "claude"))
+    }
     assert.equal(loadConfig({ DESK_CODEX: FAKE_CODEX, DESK_OPENAI_MODELS: "gpt-x=GPT X" }).models["gpt-x"].label, "GPT X")
   })
   it("refuses a reachable host without a token", () => {

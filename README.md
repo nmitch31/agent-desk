@@ -126,10 +126,11 @@ The ones that matter most:
 |---|---|---|
 | `DESK_WORKDIR` | your home folder | The folder every run starts in |
 | `DESK_PERMISSION_MODE` | `acceptEdits` | How runs may act without asking: `acceptEdits`, `auto` or `bypassPermissions` |
-| `DESK_MODEL` | `sonnet` | Default model for new messages (`opus`, `sonnet`, `haiku`, or an OpenAI model id); the page's picker overrides it |
+| `DESK_MODEL` | `sonnet` | Default model for new messages (`opus`, `sonnet`, `haiku`, a versioned Claude model ID, or an OpenAI model ID); the page's picker overrides it |
 | `DESK_CODEX_MODEL` | the Codex CLI's default model | The OpenAI model that gives second opinions and takes over after Claude's usage limit |
 | `DESK_WORKBENCH_READ_URLS` | empty | Space-separated exact HTTPS URLs that Codex Workbench turns may read without asking. Redirects are disabled. |
-| `DESK_OPENAI_MODELS` | the Codex CLI's own list | OpenAI models to offer, as `id=Label, id2=Label2`; `off` hides them. They appear only when `codex` is installed |
+| `DESK_CLAUDE_HOME` | `~/.claude` | Claude Code home. Desk reads enabled main and overflow versions from the newest local Claude Code catalog. Family options marked auto follow the CLI default for that family. |
+| `DESK_OPENAI_MODELS` | the Codex CLI's own list | OpenAI models to offer, as `id=Label, id2=Label2`; `off` hides them. They appear only when `codex` is installed. While the page is open, Desk checks local CLI caches once a minute for additions. Restart to drop stale versions or enable a newly installed CLI |
 | `DESK_PERMISSION_CONFIRM` | `dialog` | `none` lets Add permission write without the on-screen dialog (see Permissions) |
 | `DESK_MAX_PARALLEL` | `3` | Runs at once |
 | `DESK_TIMEOUT_MIN` | `60` | Run limit in minutes for Careful mode and profiles without their own timeout. Hand off runs have no deadline. |

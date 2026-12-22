@@ -72,6 +72,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
   const store = new Store(config.data)
   const instance = randomUUID()
   const desk = new Desk(config, store)
+  let modelRevision = 0
   // A caller that brings its own confirmation (the tests do) has a way to ask, whatever the platform.
   const kindOfConfirm = confirm && config.permissionConfirm !== "none" ? "dialog" : confirmKind(config)
   const permission = { confirm: kindOfConfirm, scopes: scopes(config).map(({ id, label, path }) => ({ id, label, path })) }
@@ -195,7 +196,8 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     try {
       if (req.method === "GET" && url.pathname === "/api/state") {
         // Only opt-in clients receive deltas. A restart or any save forces a full refresh.
-        const revision = instance + "." + store.revision
+        if (config.refreshModels?.()) modelRevision++
+        const revision = instance + "." + store.revision + "." + modelRevision
         const delta = req.headers["x-desk-revision"] === revision
         return send(res, 200, { ...desk.snapshot(delta), revision, delta, permission, workbench: workbench.summary() })
       }

@@ -59,10 +59,9 @@ export function sumOf(t: Thread, key: "turns" | "browserCalls" | "subagents") {
   return t.items.reduce((a, r) => a + (r[key] || 0), 0)
 }
 
-const HINTS: Record<string, string> = { opus: "deepest", sonnet: "balanced", haiku: "quick" }
 export function modelOptions(models: Record<string, string>, providers: Record<string, string> = {}) {
   const of = (provider: string) => Object.entries(models).filter(([value]) => (providers[value] || "claude") === provider)
-    .map(([value, label]) => ({ value, label: `${label}${HINTS[value] ? ` (${HINTS[value]})` : ""}` }))
+    .map(([value, label]) => ({ value, label }))
   return [{ label: "Claude (Claude Code)", options: of("claude") }, { label: "OpenAI (Codex)", options: of("openai") }].filter((g) => g.options.length)
 }
 export const modelName = (models: Record<string, string>, key: string) => models[key] || key

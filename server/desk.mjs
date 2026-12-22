@@ -1529,7 +1529,6 @@ export class Desk {
     const threads = [...new Set(s.requests.map(r => r.thread))]
     const labels = {}, providers = {}
     for (const [id, m] of Object.entries(this.models)) { labels[id] = m.label; providers[id] = m.provider }
-    for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
       ...current, calendar: s.calendar || [], titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
       threadModels: Object.fromEntries(threads.map((t) => [t, this.threadModel(t)])),
