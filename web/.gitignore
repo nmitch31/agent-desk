@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.tsbuildinfo
 *.local
+/src/project-icons/
 
 # Editor directories and files
 .vscode/*

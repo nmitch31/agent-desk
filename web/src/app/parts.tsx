@@ -25,14 +25,20 @@ export function Markdown({ text, draft = false, className }: { text: string; dra
   return <div className={cn("wm-md", draft && "wm-draft", className)} dangerouslySetInnerHTML={{ __html: html }} />
 }
 
+// Optional local icons are keyed by the same project IDs as projects.json.
+const projectIcons = import.meta.glob<string>("../project-icons/*.png", {
+  eager: true, import: "default", query: "?url",
+})
+
 // The conversation's mark in the list, with a dot when it is working or queued.
 export function ThreadMark({ t }: { t: Thread }) {
+  const icon = projectIcons[`../project-icons/${t.project}.png`]
   const running = t.items.some((r) => r.status === "running")
   const status = running ? "sky" : t.active ? "amber" : t.chip.status === "failed" ? "red" : undefined
   return (
     <Avatar9 status={status} live={running} statusLabel={running ? "working" : t.active ? "queued" : t.chip.status}
       fallbackClassName={cn(t.needs ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-muted text-muted-foreground")}>
-      <MessageSquare className="size-4" />
+      {icon ? <img src={icon} alt="" className="size-6 object-contain" /> : <MessageSquare className="size-4" />}
     </Avatar9>
   )
 }

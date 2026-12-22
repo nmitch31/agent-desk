@@ -119,6 +119,8 @@ Open <http://127.0.0.1:4280> and send a message.
 
 ## Settings
 
+To replace a conversation's chat bubble, put a PNG in `web/src/project-icons/<project-id>.png` using the ID from `projects.json`. Run `npm --prefix web run build` and refresh the page. These local icons are ignored by Git and included in the built page. Projects without an icon keep the chat bubble.
+
 Copy `desk.env.example` to `desk.env` and uncomment what you need; environment variables win over the file.
 The ones that matter most:
 
