@@ -109,6 +109,8 @@ export interface FollowUp {
 }
 
 export interface State {
+  revision?: string
+  delta?: boolean
   calendar?: FollowUp[]
   today?: string
   generatedAt: string
@@ -174,7 +176,8 @@ export function threadUsage(items: Request[]): Usage {
 }
 
 // Conversations newest first, messages oldest first inside one.
-export function group(state: State): Thread[] {
+type ConversationData = Pick<State, "requests" | "titles" | "archived" | "meta" | "styles">
+export function group(state: ConversationData): Thread[] {
   const map = new Map<string, Request[]>()
   for (const r of [...state.requests].reverse()) {
     if (!map.has(r.thread)) map.set(r.thread, [])
@@ -183,7 +186,10 @@ export function group(state: State): Thread[] {
   return [...map.entries()].map(([id, items]) => {
     const last = items[items.length - 1]
     const chip = items.find((r) => r.status === "running") || last
-    const finished = [...items].reverse().find((r) => r.status === "done" || r.status === "failed")
+    let finished: Request | undefined
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i].status === "done" || items[i].status === "failed") { finished = items[i]; break }
+    }
     // A reply waiting on a question or a permission prompt needs you before anything else.
     const waiting = items.find((r) => r.asking?.length)
     const needs = waiting
@@ -231,11 +237,19 @@ export function duration(ms?: number): string {
 // Replies are Markdown written by the agent; render and sanitise them. Finished replies never change, so the HTML is
 // cached by text and a poll does not re-parse every visible reply.
 const MD_CACHE = new Map<string, string>()
+let cachedChars = 0
 function cached(key: string, make: () => string): string {
   let html = MD_CACHE.get(key)
   if (html === undefined) {
     html = make()
-    if (MD_CACHE.size > 600) MD_CACHE.delete(MD_CACHE.keys().next().value as string)
+    const size = key.length + html.length
+    if (size > 4_000_000) return html
+    while (MD_CACHE.size >= 600 || cachedChars + size > 4_000_000) {
+      const oldest = MD_CACHE.keys().next().value as string
+      cachedChars -= oldest.length + MD_CACHE.get(oldest)!.length
+      MD_CACHE.delete(oldest)
+    }
+    cachedChars += size
     MD_CACHE.set(key, html)
   }
   return html
@@ -274,6 +288,11 @@ export function inlineMarkdownHtml(text: string): string {
 // Keep the previous object for every message that did not change, so components (and React.memo) skip their work.
 function sameJson(a: unknown, b: unknown) { return a === b || JSON.stringify(a) === JSON.stringify(b) }
 
+// Missing fields clear earlier values, e.g. a permission card just answered.
+function liveFields({ lastStep, modelLabel, contextTokens, asking, timeoutSeconds }: Request) {
+  return { lastStep, modelLabel, contextTokens, asking, timeoutSeconds }
+}
+
 function shareRequests(prev: State | null, next: State): State {
   if (!prev) return next
   const old = new Map(prev.requests.map((r) => [r.id, r]))
@@ -284,7 +303,9 @@ function shareThreads(prev: Thread[], next: Thread[]): Thread[] {
   const old = new Map(prev.map((t) => [t.id, t]))
   return next.map((t) => {
     const o = old.get(t.id)
-    if (!o || o.title !== t.title || o.archived !== t.archived || o.items.length !== t.items.length || o.items.some((r, i) => r !== t.items[i])) return t
+    if (!o || o.title !== t.title || o.archived !== t.archived || o.style !== t.style || o.workbench !== t.workbench ||
+      o.handoverFrom !== t.handoverFrom || o.handoverTo !== t.handoverTo ||
+      o.items.length !== t.items.length || o.items.some((r, i) => r !== t.items[i])) return t
     return o
   })
 }
@@ -298,31 +319,57 @@ export function useDesk() {
     let stop = false
     let timer: ReturnType<typeof setTimeout>
     let busy = true
+    let polling = false, pending = false
+    let current: State | null = null
+    const controller = new AbortController()
     const tick = async () => {
       clearTimeout(timer)
+      if (polling) { pending = true; return }
+      polling = true
       try {
-        const res = await fetch("/api/state", { cache: "no-store" })
+        const headers = new Headers()
+        if (current?.revision) headers.set("X-Desk-Revision", current.revision)
+        const res = await fetch("/api/state", { cache: "no-store", headers, signal: controller.signal })
         if (!res.ok) throw new Error(`the server answered ${res.status}`)
         const body = (await res.json()) as State
-        busy = body.requests.some(isActive)
-        if (!stop) { setState((prev) => shareRequests(prev, body)); setError(null) }
+        if (body.delta && current && current.revision === body.revision) {
+          let requests = current.requests
+          for (const patch of body.requests) {
+            const i = requests.findIndex(r => r.id === patch.id)
+            if (i < 0) continue
+            const prior = requests[i]
+            if (sameJson(liveFields(prior), liveFields(patch))) continue
+            if (requests === current.requests) requests = requests.slice()
+            requests[i] = { ...prior, ...liveFields(patch) }
+          }
+          current = { ...current, ...body, requests }
+        } else {
+          if (body.delta) { current = null; throw new Error("Refreshing conversation history") }
+          current = shareRequests(current, body)
+          busy = current.requests.some(isActive)
+        }
+        if (!stop) { setState(current); setError(null) }
       } catch (e) {
         if (!stop) setError(e instanceof Error ? e.message : String(e))
       }
-      if (!stop) timer = setTimeout(tick, document.hidden || !busy ? 10000 : 1000)
+      polling = false
+      if (!stop) timer = setTimeout(tick, pending ? 0 : document.hidden || !busy ? 10000 : 1000)
+      pending = false
     }
     const now = () => { if (!stop) void tick() }
     void tick()
     window.addEventListener("desk-refresh", now)
     document.addEventListener("visibilitychange", now)
-    return () => { stop = true; clearTimeout(timer); window.removeEventListener("desk-refresh", now); document.removeEventListener("visibilitychange", now) }
+    return () => { stop = true; controller.abort(); clearTimeout(timer); window.removeEventListener("desk-refresh", now); document.removeEventListener("visibilitychange", now) }
   }, [])
   const last = useRef<Thread[]>([])
+  const { requests, titles, archived, meta, styles } = state || {}
   const threads = useMemo(() => {
-    const next = state ? shareThreads(last.current, group(state)) : []
+    const next = requests && titles && archived && meta && styles ?
+      shareThreads(last.current, group({ requests, titles, archived, meta, styles })) : []
     last.current = next
     return next
-  }, [state])
+  }, [requests, meta, styles, titles, archived])
   return { state, threads, error }
 }
 
@@ -334,11 +381,14 @@ export function useDetails(thread: Thread | undefined, recent = 40) {
   const threadRef = useRef(thread)
   threadRef.current = thread
   // Restart only when a message is added or changes status, not on every poll, so slow fetches are not dropped.
-  const sig = thread ? `${thread.id}|${thread.items.slice(-recent).map((r) => `${r.id}:${r.status}`).join(",")}` : ""
+  const sig = thread ? `${thread.id}|${thread.items.filter((r, i) => i >= thread.items.length - recent || isActive(r)).map((r) => `${r.id}:${r.status}:${!!r.needs?.length}`).join(",")}` : ""
   useEffect(() => {
     const t = threadRef.current
-    if (!t) return
+    if (!t) { cache.current = {}; setDetails({}); return }
     let alive = true
+    const controller = new AbortController()
+    const ids = new Set(t.items.filter((r, i) => i >= t.items.length - recent || isActive(r)).map(r => r.id))
+    for (const id of Object.keys(cache.current)) if (!ids.has(id)) delete cache.current[id]
     let timer: ReturnType<typeof setTimeout>
     const load = async () => {
       const now = threadRef.current || t
@@ -350,7 +400,10 @@ export function useDetails(thread: Thread | undefined, recent = 40) {
           // A running reply already held asks only for the steps it does not have yet; anything else is fetched whole.
           const more = had && r.status === "running" && had.status === "running"
           const url = more ? `/api/request/${r.id}?from=${nextFrom(had)}` : `/api/request/${r.id}`
-          const got = (await (await fetch(url, { cache: "no-store" })).json()) as Detail
+          const response = await fetch(url, { cache: "no-store", signal: controller.signal })
+          if (!response.ok) return
+          const got = (await response.json()) as Detail
+          if (!alive || got.id !== r.id) return
           const d = more ? mergeSteps(had, got) : got
           cache.current[r.id] = d
           if (alive) setDetails((prev) => ({ ...prev, [r.id]: d }))
@@ -360,7 +413,7 @@ export function useDetails(thread: Thread | undefined, recent = 40) {
     }
     setDetails({ ...cache.current })
     void load()
-    return () => { alive = false; clearTimeout(timer) }
+    return () => { alive = false; controller.abort(); clearTimeout(timer) }
   }, [sig, recent])
   return details
 }

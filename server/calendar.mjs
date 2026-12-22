@@ -55,16 +55,45 @@ export async function calendarAction(desk, workbench, { id, action, day }) {
   return { ok: true }
 }
 
+// Markdown examples and quoted instructions are not scheduling commands. A fence
+// closes only with the same marker and at least as many characters as the opener.
+function* calendarLines(answer) {
+  let fence = ""
+  let comment = false
+  for (const line of answer.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (fence) {
+      if (trimmed.startsWith(fence) && /^(`+|~+)$/.test(trimmed)) fence = ""
+      continue
+    }
+    if (comment || trimmed.startsWith("<!--")) {
+      comment = !trimmed.includes("-->")
+      continue
+    }
+    const marker = trimmed.match(/^(?:[-*+]\s+)?(`{3,}|~{3,})/)
+    if (marker) { fence = marker[1]; continue }
+    if (/^(?: {4}| {0,3}\t)/.test(line)) continue
+    yield trimmed
+  }
+}
+
+function sameSchedule(a, b) {
+  if (a.min == null || b.min == null) return a.due === b.due && (!!a.due || (a.min == null && b.min == null))
+  return a.min === b.min && a.max === b.max && (!a.anchor || !b.anchor || a.anchor === b.anchor)
+}
+
 // Only parse final replies. Tool output, prompts and earlier conversation history are not scheduling commands.
 export function capture(state, run, answer) {
   if (run.kind === "handover" || run.readOnly || (run.profile && !state.meta[run.thread]?.workbench)) return
   const entries = state.calendar ||= []
-  for (const line of answer.split(/\r?\n/)) {
-    const match = line.match(/^\s*(?:[-*] )?Calendar\s*\|\s*([^|]+?)\s*\|\s*(.{3,1200})$/i)
-    const window = line.match(/^\s*(?:[-*] )?(\d{1,3}\s*[-??]\s*\d{1,3}\s+(?:weeks|days) after merg(?:ing|e)(?: on \d{4}-\d\d-\d\d)?)\s*:\s*(.{3,1200})$/i)
+  for (const line of calendarLines(answer)) {
+    const match = line.match(/^(?:[-*] )?Calendar\s*\|([^|]+)\|(.+)$/i)
+    const window = !match && line.match(/^(?:[-*] )?(\d{1,3}\s*[-–—]\s*\d{1,3}\s+(?:weeks|days) after merg(?:ing|e)(?: on \d{4}-\d\d-\d\d)?)\s*:(.+)$/i)
     if (!match && !window) continue
-    const [, when, body] = match || window
+    const [, dateText, body] = match || window
+    const when = dateText.trim()
     const task = body.trim()
+    if (task.length < 3 || task.length > 1200) continue
     const range = when.match(/^(\d{1,3})(?:\s*[-–—]\s*(\d{1,3}))?\s+(days?|weeks?) after merg(?:e|ing)(?: on (\d{4}-\d\d-\d\d))?$/i)
     const entry = { id: randomUUID(), thread: run.thread, source: run.id, task, due: "" }
     if (range) {
@@ -75,8 +104,8 @@ export function capture(state, run, answer) {
       if (validDay(range[4]) && range[4] <= localDay()) Object.assign(entry, anchored(entry, range[4]))
     } else if (validDay(when)) entry.due = when
     else if (when !== "pending") continue
-    const prior = entries.find(e => e.thread === run.thread && e.task.toLowerCase() === task.toLowerCase() &&
-      (e.due === entry.due || (e.min != null && e.min === entry.min && e.max === entry.max)))
+    const key = task.toLowerCase()
+    const prior = entries.find(e => e.thread === run.thread && sameSchedule(e, entry) && e.task.toLowerCase() === key)
     if (!prior) entries.push(entry)
     else if (!prior.due && entry.anchor && !prior.closed) Object.assign(prior, anchored(prior, entry.anchor))
   }

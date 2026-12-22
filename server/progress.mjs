@@ -1,14 +1,20 @@
 // Parses one run's events into what the page shows: the steps taken, the reply being written, the final result and
 // token usage. Claude runs print `claude -p --output-format stream-json` events, OpenAI runs `codex exec --json` events. Files are read incrementally, so polling a running reply
 // every second only parses the lines added since the last read.
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs"
+import { closeSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 const DRAFT_KEEP = 30000 // characters of the reply being written that the page is sent
 const STREAM_PREFIX = '{"type":"stream_event"'
 
 export function short(value, limit = 160) {
-  const text = String(value ?? "").split(/\s+/).filter(Boolean).join(" ")
+  // Stop after the visible prefix, even for commands containing a large pasted file.
+  let text = ""
+  for (const [word] of String(value ?? "").matchAll(/\S+/g)) {
+    if (text) text += " "
+    text += word.slice(0, Math.max(0, limit + 1 - text.length))
+    if (text.length > limit) break
+  }
   return text.length <= limit ? text : `${text.slice(0, limit - 1)}…`
 }
 
@@ -75,6 +81,7 @@ function resultText(content) {
 
 const sumTokens = (u) => ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"]
   .reduce((a, k) => a + (Number(u?.[k]) || 0), 0)
+const addMetric = (total, next) => next == null ? total ?? null : (total ?? 0) + (Number(next) || 0)
 
 export class Progress {
   constructor() {
@@ -88,11 +95,12 @@ export class Progress {
     this.browserCalls = 0
     this.subagents = 0
     this.messages = new Map() // message id -> [tokens held, output tokens]; a message streams as several events
+    this.liveTokens = 0
+    this.liveOutput = 0
     this.final = null
-    this.codex = null // set by the first Codex event: { said, error, done, items, tokens, output }
+    this.codex = null // set by the first Codex event: { said, error, done, tokens, output }
     this.toolAt = new Map() // Codex item id -> index in steps, so its output lands on its step
     this.byId = new Map() // Claude tool_use id -> its step (main or subagent), for its output and a subagent's steps
-    this.results = [] // one per turn: a message sent into a running reply can start another turn in the same run
     this.echoes = 0 // user messages the run has read (--replay-user-messages), the first one included
     this.resultAfterEcho = false // the newest event of note is a result, not a message still being answered
     this.localOut = "" // a built-in command's own output (/compact, /context...), which has no model reply
@@ -121,14 +129,19 @@ export class Progress {
     if (kind === "system" && event.subtype === "compact_boundary") this.steps.push({ say: "(The conversation was compacted: earlier turns are now a summary.)" })
     if (kind === "assistant") {
       const message = event.message || {}
+      const content = Array.isArray(message.content) ? message.content : []
       if (!event.parent_tool_use_id) {
         const held = sumTokens(message.usage)
         if (held) {
           this.contextTokens = held
-          this.messages.set(message.id, [held, Number(message.usage?.output_tokens) || 0])
+          const output = Number(message.usage?.output_tokens) || 0
+          const previous = this.messages.get(message.id)
+          this.liveTokens += held - (previous?.[0] || 0)
+          this.liveOutput += output - (previous?.[1] || 0)
+          this.messages.set(message.id, [held, output])
         }
         this.modelId = message.model || this.modelId
-        for (const item of message.content || []) {
+        for (const item of content) {
           const name = item?.type === "tool_use" ? String(item.name || "") : ""
           if (name.startsWith("mcp__claude-in-chrome__") || name.startsWith("mcp__computer-use__")) this.browserCalls++
           else if (name === "Agent" || name === "Task") this.subagents++
@@ -137,7 +150,8 @@ export class Progress {
       // The main agent's steps go in the transcript; a subagent's go under the Agent step that started it (sub).
       const list = this.listFor(event.parent_tool_use_id)
       if (list) {
-        for (const item of message.content || []) {
+        for (const item of content) {
+          if (event.parent_tool_use_id && list.length >= SUB_KEEP) break
           if (!item || typeof item !== "object") continue
           if (item.type === "tool_use") {
             const name = String(item.name || "tool")
@@ -170,34 +184,36 @@ export class Progress {
         if (this.echoes > 1 && text.trim()) this.steps.push({ user: clip(text.trim(), SAY_KEEP) })
       } else this.attachResults(content)
     } else if (kind === "result") {
-      this.results.push(event)
       this.resultAfterEcho = true
-      const all = this.results
-      const sum = (key) => all.some((e) => e[key] != null) ? all.reduce((a, e) => a + (Number(e[key]) || 0), 0) : null
-      const last = all[all.length - 1]
+      // Mid-run messages can start more turns. Fold each result once instead of retaining
+      // every provider payload and rebuilding the entire run from the beginning.
+      const previous = this.result
+      const turns = addMetric(previous?.turns, event.num_turns)
+      const denials = Array.isArray(event.permission_denials)
+        ? event.permission_denials.filter((d) => d && typeof d === "object") : []
+      const refused = denials.map((d) => ({ tool: d.tool_name || "tool", what: toolDetail(d.tool_input), rule: ruleFor(d.tool_name, d.tool_input) }))
       this.result = {
         // Each turn answers one message; a reply that took two turns shows both answers in order.
-        text: all.map((e) => e.result || "").filter(Boolean).join("\n\n---\n\n"),
-        isError: !!last.is_error,
-        subtype: last.subtype,
-        turns: sum("num_turns"),
-        durationMs: sum("duration_ms"),
-        costUsd: last.total_cost_usd ?? null, // already a running total for the run
-        refused: all.flatMap((e) => e.permission_denials || []).map((d) => ({ tool: d.tool_name || "tool", what: toolDetail(d.tool_input), rule: ruleFor(d.tool_name, d.tool_input) })),
+        text: [previous?.text, event.result].filter(Boolean).join("\n\n---\n\n"),
+        isError: !!event.is_error,
+        subtype: event.subtype,
+        turns,
+        durationMs: addMetric(previous?.durationMs, event.duration_ms),
+        costUsd: event.total_cost_usd ?? null, // already a running total for the run
+        refused: (previous?.refused || []).concat(refused),
         // The last turn's own result fields, for a program that started the run (/api/run): its structured answer
         // (--json-schema), why it stopped, and any API error such as a usage limit.
         raw: {
-          is_error: !!last.is_error, subtype: last.subtype, terminal_reason: last.terminal_reason, api_error_status: last.api_error_status, api_error: last.api_error,
-          result: last.result, structured_output: last.structured_output, session_id: last.session_id,
-          total_cost_usd: last.total_cost_usd, num_turns: sum("num_turns"), permission_denials: all.flatMap((e) => e.permission_denials || []),
+          is_error: !!event.is_error, subtype: event.subtype, terminal_reason: event.terminal_reason, api_error_status: event.api_error_status, api_error: event.api_error,
+          result: event.result, structured_output: event.structured_output, session_id: event.session_id,
+          total_cost_usd: event.total_cost_usd, num_turns: turns, permission_denials: (previous?.raw?.permission_denials || []).concat(denials),
         },
       }
       const windows = event.modelUsage || {}
       const main = windows[this.modelId] || Object.values(windows)[0]
       this.contextWindow = main?.contextWindow || this.contextWindow
       // This run's own totals (modelUsage is cumulative for the session; usage is per turn).
-      const used = all.filter((e) => e.usage)
-      if (used.length) this.final = [used.reduce((a, e) => a + sumTokens(e.usage), 0), used.reduce((a, e) => a + (Number(e.usage.output_tokens) || 0), 0)]
+      if (event.usage) this.final = [(this.final?.[0] || 0) + sumTokens(event.usage), (this.final?.[1] || 0) + (Number(event.usage.output_tokens) || 0)]
     }
   }
 
@@ -224,7 +240,7 @@ export class Progress {
   // One `codex exec --json` event. Codex reports tokens but no dollar cost, turn count or refused actions; the sandbox
   // and its own approval policy decide what a Codex run may do.
   feedCodex(kind, event) {
-    const c = this.codex ||= { said: "", error: "", done: "", items: new Set(), tokens: 0, output: 0 }
+    const c = this.codex ||= { said: "", error: "", done: "", tokens: 0, output: 0 }
     const item = event.item && typeof event.item === "object" ? event.item : {}
     if (kind === "thread.started") this.session = event.thread_id || this.session
     else if (kind === "item.started" || kind === "item.completed") {
@@ -234,24 +250,17 @@ export class Progress {
           this.draft = item.text
           this.steps.push({ say: clip(String(item.text).trim(), SAY_KEEP) })
         }
-      } else if (["command_execution", "mcp_tool_call", "web_search", "file_change"].includes(item.type) && c.items.has(item.id)) {
-        // The call finished: its output lands on the step shown when it started.
-        const step = this.steps[this.toolAt.get(item.id)]
-        if (step && kind === "item.completed" && item.type === "command_execution") {
+      } else if (["command_execution", "mcp_tool_call", "web_search", "file_change"].includes(item.type)) {
+        let step = this.steps[this.toolAt.get(item.id)]
+        if (!step) {
+          step = this.codexStep(item)
+          if (item.id != null) this.toolAt.set(item.id, this.steps.length)
+          this.steps.push(step)
+        }
+        if (kind === "item.completed" && item.type === "command_execution") {
           step.out = clip(item.aggregated_output ?? "", OUT_KEEP)
           if (item.exit_code != null && item.exit_code !== 0) step.err = true
         }
-      } else if (["command_execution", "mcp_tool_call", "web_search", "file_change"].includes(item.type)) {
-        c.items.add(item.id) // one step per call, shown as soon as it starts
-        this.toolAt.set(item.id, this.steps.length)
-        if (item.type === "command_execution") {
-          const command = String(item.command || "").replace(/^\S*sh -lc /, "")
-          this.steps.push({ tool: "Bash", detail: short(command), input: { command: clip(command, ARG_KEEP) } })
-          if (kind === "item.completed") { this.steps[this.steps.length - 1].out = clip(item.aggregated_output ?? "", OUT_KEEP) }
-        }
-        else if (item.type === "mcp_tool_call") this.steps.push({ tool: `mcp__${item.server || "server"}__${item.tool || "tool"}`, detail: toolDetail(item.arguments) })
-        else if (item.type === "web_search") this.steps.push({ tool: "WebSearch", detail: short(item.query) })
-        else this.steps.push({ tool: "Edit", detail: short((item.changes || []).map((x) => x?.path || "").filter(Boolean).join(", ")) })
       }
     } else if (kind === "turn.completed") {
       const u = event.usage || {}
@@ -272,17 +281,27 @@ export class Progress {
     }
   }
 
+  codexStep(item) {
+    if (item.type === "command_execution") {
+      const command = String(item.command || "").replace(/^\S*sh -lc /, "")
+      return { tool: "Bash", detail: short(command), input: { command: clip(command, ARG_KEEP) } }
+    }
+    if (item.type === "mcp_tool_call") return { tool: `mcp__${item.server || "server"}__${item.tool || "tool"}`, detail: toolDetail(item.arguments) }
+    if (item.type === "web_search") return { tool: "WebSearch", detail: short(item.query) }
+    const changes = Array.isArray(item.changes) ? item.changes : []
+    return { tool: "Edit", detail: short(changes.map((x) => x?.path || "").filter(Boolean).join(", ")) }
+  }
+
   // The main agent's message being written: its text so far (a new model call starts it over).
   stream(inner) {
     if (inner.type === "message_start") this.draft = ""
     else if (inner.type === "content_block_start" && inner.content_block?.type === "text" && this.draft) this.draft += "\n\n"
     else if (inner.type === "content_block_delta" && inner.delta?.type === "text_delta") this.draft += inner.delta.text || ""
+    if (this.draft.length > 2 * DRAFT_KEEP) this.draft = this.draft.slice(-DRAFT_KEEP)
   }
 
   out(limit) {
-    let tokens = 0, outputTokens = 0
-    if (this.final) [tokens, outputTokens] = this.final
-    else for (const [h, o] of this.messages.values()) { tokens += h; outputTokens += o }
+    const [tokens, outputTokens] = this.final || [this.liveTokens, this.liveOutput]
     return {
       steps: limit ? this.steps.slice(-limit) : [...this.steps],
       stepCount: this.steps.length,
@@ -307,22 +326,41 @@ export class Progress {
 // path -> { offset, carry, progress }; the parsed state of recent runs is kept so each read parses only new lines.
 const CACHE = new Map()
 const CACHE_SIZE = 64
+const BLOCK_SIZE = 128 * 1024
 
 export function readProgress(path, limit = null) {
   let entry = CACHE.get(path)
-  let size
-  try { size = statSync(path).size } catch { return new Progress().out(limit) }
-  if (!entry || size < entry.offset) entry = { offset: 0, carry: "", progress: new Progress() }
+  let stat
+  try { stat = statSync(path) } catch { CACHE.delete(path); return new Progress().out(limit) }
+  const { size, ino, dev } = stat
+  if (!entry || size < entry.offset || entry.ino !== ino || entry.dev !== dev) {
+    entry = { ino, dev, offset: 0, carry: [], progress: new Progress() }
+  }
   if (size > entry.offset) {
-    const fd = openSync(path, "r")
+    let fd
     try {
-      const buf = Buffer.alloc(size - entry.offset)
-      readSync(fd, buf, 0, buf.length, entry.offset)
-      entry.offset = size
-      const lines = (entry.carry + buf.toString("utf8")).split("\n")
-      entry.carry = lines.pop() // a line still being written
-      for (const line of lines) if (line.trim()) entry.progress.feed(line)
-    } finally { closeSync(fd) }
+      fd = openSync(path, "r")
+      const buf = Buffer.allocUnsafe(Math.min(size - entry.offset, BLOCK_SIZE))
+      while (entry.offset < size) {
+        const n = readSync(fd, buf, 0, Math.min(buf.length, size - entry.offset), entry.offset)
+        if (!n) break
+        // Keep partial lines as bytes. The writer can stop even halfway through a UTF-8 character.
+        const block = buf.subarray(0, n)
+        let start = 0
+        for (let end; (end = block.indexOf(10, start)) !== -1; start = end + 1) {
+          const part = block.subarray(start, end)
+          const line = entry.carry.length ? Buffer.concat([...entry.carry, part]) : part
+          entry.carry.length = 0
+          if (line.length) entry.progress.feed(line.toString("utf8"))
+        }
+        if (start < n) entry.carry.push(Buffer.from(block.subarray(start)))
+        entry.offset += n
+      }
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err
+      CACHE.delete(path)
+      return new Progress().out(limit)
+    } finally { if (fd !== undefined) closeSync(fd) }
   }
   CACHE.delete(path)
   CACHE.set(path, entry)
@@ -380,13 +418,43 @@ export function codexContext(codexHome, session, finishedAt = new Date()) {
   // A resumed session keeps the file of the day it started on; today's and yesterday's folders first, then all of them.
   const file = walk(join(root, ...day(finishedAt)), 0) || walk(join(root, ...day(new Date(finishedAt.getTime() - 86400000))), 0) || walk(root, 3)
   if (!file) return null
-  let text = ""
-  try { text = readFileSync(file, "utf8") } catch { return null }
-  const at = text.lastIndexOf('"type":"token_count"')
-  if (at < 0) return null
+  // A resumed session can contain months of events. Read backwards only to the newest usable count.
+  let fd
   try {
-    const info = JSON.parse(text.slice(text.lastIndexOf("\n", at) + 1, (text.indexOf("\n", at) + 1 || text.length + 1) - 1)).payload.info
-    const tokens = Number(info.last_token_usage?.total_tokens) || 0
-    return tokens ? { tokens, window: Number(info.model_context_window) || null } : null
-  } catch { return null }
+    fd = openSync(file, "r")
+    for (const line of reverseLines(fd)) {
+      if (!line.includes("token_count")) continue
+      let payload
+      try { payload = JSON.parse(line.toString("utf8"))?.payload } catch { continue }
+      if (payload?.type !== "token_count") continue
+      const tokens = Number(payload.info?.last_token_usage?.total_tokens)
+      if (tokens > 0) return { tokens, window: Number(payload.info.model_context_window) || null }
+    }
+  } catch { return null } finally { if (fd !== undefined) closeSync(fd) }
+  return null
+}
+
+function* reverseLines(fd) {
+  let pos = fstatSync(fd).size
+  const carry = []
+  while (pos > 0) {
+    const block = Buffer.allocUnsafe(Math.min(pos, BLOCK_SIZE))
+    pos -= block.length
+    for (let n = 0; n < block.length;) {
+      const count = readSync(fd, block, n, block.length - n, pos + n)
+      if (!count) return // truncated during the scan
+      n += count
+    }
+    let end = block.length
+    while (end > 0) {
+      const newline = block.lastIndexOf(10, end - 1)
+      const part = block.subarray(newline + 1, end)
+      if (newline < 0 && pos > 0) carry.push(part)
+      else {
+        yield carry.length ? Buffer.concat([part, ...carry.reverse()]) : part
+        carry.length = 0
+      }
+      end = newline
+    }
+  }
 }

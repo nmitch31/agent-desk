@@ -4,9 +4,9 @@
 // Every write must carry the X-Desk header, which forces a CORS preflight this server never approves, so other
 // websites open in the same browser cannot post to it.
 import { createServer } from "node:http"
-import { existsSync, readFileSync, statSync } from "node:fs"
-import { extname, join, normalize } from "node:path"
-import { timingSafeEqual } from "node:crypto"
+import { readFile, realpath } from "node:fs/promises"
+import { extname, join, relative, isAbsolute, sep } from "node:path"
+import { timingSafeEqual, randomUUID } from "node:crypto"
 import { pathToFileURL } from "node:url"
 
 import { loadConfig } from "./config.mjs"
@@ -53,18 +53,24 @@ function readBody(req, limit = 200_000) {
   })
 }
 
-const same = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
+function same(a, b) {
+  const left = Buffer.from(a), right = Buffer.from(b)
+  return left.length === right.length && timingSafeEqual(left, right)
+}
 
 function cookie(req, name) {
   for (const part of String(req.headers.cookie || "").split(";")) {
     const [k, ...v] = part.trim().split("=")
-    if (k === name) return decodeURIComponent(v.join("="))
+    if (k === name) {
+      try { return decodeURIComponent(v.join("=")) } catch { return "" }
+    }
   }
   return ""
 }
 
 export function createDesk(config = loadConfig(), { confirm } = {}) {
   const store = new Store(config.data)
+  const instance = randomUUID()
   const desk = new Desk(config, store)
   // A caller that brings its own confirmation (the tests do) has a way to ask, whatever the platform.
   const kindOfConfirm = confirm && config.permissionConfirm !== "none" ? "dialog" : confirmKind(config)
@@ -86,15 +92,30 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     return [cookie(req, COOKIE), bearer, url.searchParams.get("token") || ""].some((t) => t && same(t, config.token))
   }
 
-  function staticFile(res, pathname) {
-    const rel = normalize(decodeURIComponent(pathname)).replace(/^(\.\.(\/|\\|$))+/, "")
-    let file = join(config.dist, rel)
-    if (!file.startsWith(config.dist) || !existsSync(file) || statSync(file).isDirectory()) file = join(config.dist, "index.html")
-    if (!existsSync(file)) {
+  async function staticFile(res, pathname) {
+    const parts = decodeURIComponent(pathname).split(/[\\/]+/).filter(Boolean)
+    if (parts.some(p => p === ".." || /[:\0]/.test(p))) return send(res, 400, "Invalid path.")
+    let file, data, immutable = false
+    try {
+      const root = await realpath(config.dist)
+      for (const path of [parts, ["index.html"]]) {
+        try {
+          file = await realpath(join(root, ...path))
+          const rel = relative(root, file)
+          if (isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) return send(res, 404, "Not found.")
+          if (!rel) continue
+          data = await readFile(file)
+          immutable = rel.startsWith("assets" + sep)
+          break
+        } catch (e) {
+          if (!["ENOENT", "ENOTDIR", "EISDIR"].includes(e.code)) throw e
+        }
+      }
+    } catch { /* build unavailable */ }
+    if (!data) {
       return send(res, 503, "The page is not built yet. Run `npm run setup` in the agent-desk folder, then reload.")
     }
-    const immutable = /^[\/]?assets[\/]/.test(rel) // normalize() gives backslashes on Windows
-    send(res, 200, readFileSync(file), {
+    send(res, 200, data, {
       "Content-Type": TYPES[extname(file)] || "application/octet-stream",
       "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "no-store",
     })
@@ -125,7 +146,12 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
   }
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url || "/", "http://desk.local")
+    let url
+    try { url = new URL(req.url || "/", "http://desk.local") }
+    catch { return send(res, 400, "Invalid address.") }
+    if (!config.token && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(req.headers.host || "")) {
+      return send(res, 403, "Use the local desk address.")
+    }
     // A running Claude run's desk MCP server (questions, permission prompts), with the token made for that run.
     const askKey = String(req.headers["x-desk-ask"] || "")
     if (askKey) {
@@ -158,13 +184,19 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     if (!authorized(req, url)) return send(res, 401, "Open this page once with ?token=<your DESK_TOKEN>.")
     if (config.token && url.searchParams.get("token")) {
       res.writeHead(303, {
-        Location: url.pathname,
+        Location: "/" + url.pathname.replace(/^\/+/, ""),
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
         "Set-Cookie": `${COOKIE}=${encodeURIComponent(config.token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`,
       })
       return res.end()
     }
     try {
-      if (req.method === "GET" && url.pathname === "/api/state") return send(res, 200, { ...desk.snapshot(), permission, workbench: workbench.summary() })
+      if (req.method === "GET" && url.pathname === "/api/state") {
+        // Only opt-in clients receive deltas. A restart or any save forces a full refresh.
+        const revision = instance + "." + store.revision
+        const delta = req.headers["x-desk-revision"] === revision
+        return send(res, 200, { ...desk.snapshot(delta), revision, delta, permission, workbench: workbench.summary() })
+      }
       if (req.method === "GET" && url.pathname === "/api/workbench") return send(res, 200, await workbench.state())
       // A screenshot (by bare file name) or the month's report, from the workbench's own folders.
       if (req.method === "GET" && (url.pathname === "/api/workbench/shot" || url.pathname === "/api/workbench/report")) {
@@ -192,7 +224,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
       }
       if (url.pathname.startsWith("/api/")) return send(res, 404, { ok: false, message: "Not found." })
       if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "Method not allowed.")
-      return staticFile(res, url.pathname)
+      return await staticFile(res, url.pathname)
     } catch (e) {
       return send(res, 400, { ok: false, message: e instanceof Error ? e.message : String(e) })
     }
@@ -211,11 +243,17 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
 // Started directly (node server/index.mjs), not imported by the tests. pathToFileURL gives the same form on Windows too.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { server, desk, config } = createDesk()
-  desk.recover()
   server.listen(config.port, config.host, () => {
+    desk.recover() // The listening handler has now set askUrl for queued runs.
     console.log(`Agent Desk on http://${config.host}:${config.port}  (runs in ${config.workdir}, ${config.maxParallel} at once, permission mode ${config.permissionMode})`)
   })
-  const shutdown = () => { desk.stopAll(); server.close(); setTimeout(() => process.exit(0), 300) }
+  const shutdown = () => {
+    if (desk.shuttingDown) return
+    server.close()
+    desk.stopAll()
+    // Let close handlers persist outcomes and give the runner's five-second kill timer time to fire.
+    setTimeout(() => process.exit(0), 6500).unref()
+  }
   process.on("SIGINT", shutdown)
   process.on("SIGTERM", shutdown)
 }

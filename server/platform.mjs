@@ -49,10 +49,46 @@ export function resolveCommand(name) {
 // Stop a run and every process it started. Windows has no process groups to signal, and a run has no window to
 // ask politely, so taskkill /T /F ends the whole tree at once.
 export function killTree(pid, signal) {
-  if (!pid) return
+  if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) return
   if (WINDOWS) {
-    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true })
+    spawnSync(join(process.env.SystemRoot, "System32", "taskkill.exe"), ["/pid", String(pid), "/T", "/F"],
+      { stdio: "ignore", windowsHide: true, timeout: 5000 })
     return
   }
   try { process.kill(-pid, signal) } catch { try { process.kill(pid, signal) } catch { /* already gone */ } }
+}
+
+// A saved PID may have been reused. Check live process metadata only during
+// recovery and never log command lines (they can contain MCP credentials).
+export function matchesRun(r, started, command, expectedExe = "") {
+  // startedAt is recorded immediately after spawn. Allow for clock resolution,
+  // but reject a newer process even if its executable is the same.
+  const elapsed = Date.parse(r.startedAt) - started
+  if (!(elapsed >= -20 && elapsed < 5000)) return false
+  if (expectedExe) return isAbsolute(expectedExe) && command.trim().toLowerCase() === expectedExe.toLowerCase()
+  return r.provider === "openai"
+    ? /\bexec\b/.test(command) && command.includes("--json") && command.includes("--skip-git-repo-check")
+    : command.includes("--input-format") && command.includes("stream-json") && command.includes(r.thread)
+}
+
+export function isRunProcess(r, binary) {
+  const { pid } = r
+  if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid || !r.id) return false
+  try {
+    process.kill(pid, 0)
+    if (process.platform === "linux") {
+      return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(`DESK_REQUEST_ID=${r.id}`)
+    }
+    const options = { encoding: "utf8", timeout: 5000, windowsHide: true }
+    if (WINDOWS) {
+      const ps = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+      const query = `[Console]::OutputEncoding = [Text.Encoding]::UTF8; $p = Get-Process -Id ${pid}; if ($p) { [DateTimeOffset]::new($p.StartTime).ToUnixTimeMilliseconds(); $p.Path }`
+      const { stdout } = spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", query], options)
+      const [time, exe] = stdout.trim().split(/\r?\n/)
+      return matchesRun(r, Number(time), exe, resolveCommand(binary)[0])
+    }
+    const { stdout } = spawnSync("/bin/ps", ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="],
+      { ...options, env: { ...process.env, LC_ALL: "C" } })
+    return matchesRun(r, Date.parse(stdout.slice(0, 24)), stdout.slice(24))
+  } catch { return false }
 }

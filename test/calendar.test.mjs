@@ -31,6 +31,36 @@ test("calendar waits for a verified merge and preserves both ends across DST", a
   assert.equal((await act("run")).ok, false)
 })
 
+test("calendar skips quoted and example lines, including longer and tilde fences", () => {
+  const { state, run } = fixture()
+  const sample = "Calendar | pending | Do not schedule"
+  capture(state, run, [
+    "> " + sample, "    " + sample, "\t" + sample,
+    "````md", "```", sample, "```", sample, "````",
+    "~~~md", sample, "~~~", "<!--", sample, "-->",
+    "Calendar | pending |   ", "Calendar | pending | " + "x".repeat(1201),
+    "- Calendar | pending | Check after sign-off",
+  ].join("\r\n"))
+  assert.deepEqual(state.calendar.map(e => e.task), ["Check after sign-off"])
+})
+
+test("calendar deduplicates each unresolved window independently and anchors only the matching one", () => {
+  const { state, run } = fixture()
+  const lines = [
+    "Calendar | pending | Check traffic",
+    "4–6 weeks after merge: Check traffic",
+    "4—6 weeks after merge: Check traffic",
+    "Calendar | 3-5 days after merge | Check traffic",
+    "Calendar | 4-6 weeks after merge on 2025-02-20 | check traffic",
+    "Calendar | 4-6 weeks after merge on 2025-03-20 | Check traffic",
+  ].join("\n")
+  capture(state, run, lines)
+  capture(state, run, lines)
+  assert.deepEqual(state.calendar.map(e => [e.min, e.max, e.due]), [
+    [undefined, undefined, ""], [28, 42, "2025-03-20"], [3, 5, ""], [28, 42, "2025-04-17"],
+  ])
+})
+
 test("a calendar check queues once without steering a working conversation", async () => {
   const { state, run, act, sent } = fixture()
   capture(state, run, "Calendar | 2027-01-10 | Check the result")

@@ -14,7 +14,7 @@ const FRESH_MS = 45000 // a workbench that has not checked in for this long is s
 export function runnerToken(config) {
   const file = join(config.data, "runner-token")
   if (!existsSync(file)) {
-    writeFileSync(file, randomBytes(24).toString("hex"))
+    writeFileSync(file, randomBytes(24).toString("hex"), { flag: "wx", mode: 0o600 })
     try { chmodSync(file, 0o600) } catch { /* Windows: the user's profile folder is private already */ }
   }
   return readFileSync(file, "utf8").trim()
@@ -41,8 +41,11 @@ export class Workbench {
   async state() {
     if (!this.online()) return { ok: false, online: false, message: "The workbench is not running. Double-click agent_desk.cmd to start it." }
     try {
-      const r = await fetch(this.link("/state"), { signal: AbortSignal.timeout(8000) })
-      if (!r.ok) return { ok: false, online: true, message: `The workbench answered ${r.status}.` }
+      const r = await fetch(this.link("/state"), { redirect: "error", signal: AbortSignal.timeout(8000) })
+      if (!r.ok) {
+        await r.body?.cancel()
+        return { ok: false, online: true, message: `The workbench answered ${r.status}.` }
+      }
       return { ok: true, online: true, state: await r.json() }
     } catch (e) {
       return { ok: false, online: false, message: `The workbench did not answer: ${e.message}` }
@@ -55,7 +58,8 @@ export class Workbench {
     const images = Array.isArray(b.images) ? b.images.slice(0, 6).map((i) => ({ name: String(i?.name || "image").slice(0, 80), type: String(i?.type || ""), file: String(i?.file || "") })) : []
     const body = JSON.stringify({ id: String(b.id || ""), action: String(b.action || ""), text: String(b.text || ""), ...(images.length ? { images } : {}) })
     try {
-      const r = await fetch(this.link("/choose"), { method: "POST", body, headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000) })
+      const r = await fetch(this.link("/choose"), { method: "POST", body, redirect: "error", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(15000) })
+      await r.body?.cancel().catch(() => {})
       return r.ok ? { ok: true } : { ok: false, message: r.status === 409 ? "The workbench is busy or that button no longer applies. Wait a moment and try again." : `The workbench answered ${r.status}.` }
     } catch (e) {
       return { ok: false, message: `The workbench did not answer: ${e.message}` }
@@ -66,8 +70,8 @@ export class Workbench {
   async file(path) {
     if (!this.online()) return null
     try {
-      const r = await fetch(this.link(path), { signal: AbortSignal.timeout(15000) })
-      if (!r.ok) return null
+      const r = await fetch(this.link(path), { redirect: "error", signal: AbortSignal.timeout(15000) })
+      if (!r.ok) { await r.body?.cancel(); return null }
       return { type: r.headers.get("content-type") || "application/octet-stream", body: Buffer.from(await r.arrayBuffer()) }
     } catch { return null }
   }

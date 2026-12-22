@@ -12,7 +12,10 @@
 // No dependencies: MCP over stdio is newline-delimited JSON-RPC.
 
 import { askDesk, replyOf } from "./ask-client.mjs"
-import { runWorkbenchTool, workbenchTools } from "./workbench-tools.mjs"
+import { createInterface } from "node:readline"
+
+// Only Workbench sessions need the file and command runner.
+const workbench = process.env.DESK_TOOLS === "workbench" ? await import("./workbench-tools.mjs") : null
 
 const URL_BASE = process.env.DESK_ASK_URL || ""
 const TOKEN = process.env.DESK_ASK_TOKEN || ""
@@ -70,8 +73,10 @@ const TOOLS = [
   },
 ]
 
-const ONLY = { ask: ["ask_user"], page: ["ask_user", "send_to_project"], send: ["send_to_project"] }[process.env.DESK_TOOLS || ""]
-const LISTED = process.env.DESK_TOOLS === "workbench" ? workbenchTools : ONLY ? TOOLS.filter((t) => ONLY.includes(t.name)) : TOOLS
+const MODE = process.env.DESK_TOOLS || ""
+const MODES = { ask: ["ask_user"], page: ["ask_user", "send_to_project"], send: ["send_to_project"] }
+const LISTED = workbench ? workbench.workbenchTools : !MODE ? TOOLS
+  : TOOLS.filter((t) => Object.hasOwn(MODES, MODE) && MODES[MODE].includes(t.name))
 
 const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`)
 const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) })
@@ -80,15 +85,13 @@ const ask = (kind, payload) => askDesk(URL_BASE, TOKEN, kind, payload)
 
 async function tool(name, args) {
   if (!URL_BASE || !TOKEN) return text("Agent Desk is not reachable from this run.", true)
-  if (process.env.DESK_TOOLS === "workbench") {
-    if (!LISTED.some((t) => t.name === name)) return text(`Unknown tool ${name}.`, true)
-    return text(await runWorkbenchTool(name, args))
-  }
+  if (!LISTED.some((t) => t.name === name)) return text(`Unknown tool ${name}.`, true)
+  if (workbench) return text(await workbench.runWorkbenchTool(name, args))
   if (name === "ask_user") {
     const answer = await ask("question", { questions: args?.questions || [] })
     return text(answer)
   }
-  if (name === "send_to_project" && LISTED.some((t) => t.name === name)) {
+  if (name === "send_to_project") {
     // A plan the desk refuses (unknown project, waiting on its own project...) comes back as the tool's error, as said.
     let a
     try { a = await ask("send", { project: args?.project, message: args?.message, conversation: args?.conversation, wait: !!args?.wait }) }
@@ -102,7 +105,7 @@ async function tool(name, args) {
 
 ${r.result || "(no reply text)"}`, r.status !== "done")
   }
-  if (name === "approve" && LISTED.some((t) => t.name === "approve")) {
+  if (name === "approve") {
     const a = await ask("permission", { tool: String(args?.tool_name || "tool"), input: args?.input || {} })
     return text(JSON.stringify(a.behavior === "allow"
       ? { behavior: "allow", updatedInput: args?.input || {} }
@@ -111,28 +114,21 @@ ${r.result || "(no reply text)"}`, r.status !== "done")
   return text(`Unknown tool ${name}.`, true)
 }
 
-let buf = ""
-process.stdin.setEncoding("utf8")
-process.stdin.on("data", (chunk) => {
-  buf += chunk
-  let i
-  while ((i = buf.indexOf("\n")) >= 0) {
-    const line = buf.slice(0, i).trim()
-    buf = buf.slice(i + 1)
-    if (!line) continue
-    let m
-    try { m = JSON.parse(line) } catch { continue }
-    if (m.method === "initialize") {
-      send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "desk", version: "1.0.0" } } })
-    } else if (m.method === "tools/list") {
-      send({ jsonrpc: "2.0", id: m.id, result: { tools: LISTED } })
-    } else if (m.method === "tools/call") {
-      tool(m.params?.name, m.params?.arguments)
-        .then((result) => send({ jsonrpc: "2.0", id: m.id, result }))
-        .catch((e) => send({ jsonrpc: "2.0", id: m.id, result: text(`Could not reach the person: ${e.message}`, true) }))
-    } else if (m.id !== undefined) {
-      send({ jsonrpc: "2.0", id: m.id, result: {} })
-    }
+// readline scans each incoming chunk once, including large multipart edits.
+createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
+  let m
+  try { m = JSON.parse(line) } catch { return }
+  if (!m || typeof m !== "object" || Array.isArray(m)) return
+  if (m.method === "initialize") {
+    send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "desk", version: "1.0.0" } } })
+  } else if (m.method === "tools/list") {
+    send({ jsonrpc: "2.0", id: m.id, result: { tools: LISTED } })
+  } else if (m.method === "tools/call") {
+    tool(m.params?.name, m.params?.arguments)
+      .then((result) => send({ jsonrpc: "2.0", id: m.id, result }))
+      .catch((e) => send({ jsonrpc: "2.0", id: m.id, result: text(`Could not reach the person: ${e.message}`, true) }))
+  } else if (m.id !== undefined) {
+    send({ jsonrpc: "2.0", id: m.id, result: {} })
   }
 })
 process.stdin.on("end", () => process.exit(0))

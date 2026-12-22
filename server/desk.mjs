@@ -4,14 +4,14 @@
 // new one the messages it has not seen. Conversations answer one message at a time; up to maxParallel run at once.
 import { execFileSync, spawn } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, fstatSync, readSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { calendarNote, capture, localDay } from "./calendar.mjs"
 import { otherCodexHooks } from "./codex-hooks.mjs"
 import { deskSettingsFile } from "./permissions.mjs"
 import { END_TEXT, endText, startText } from "./config.mjs"
-import { killTree, resolveCommand } from "./platform.mjs"
+import { isRunProcess, killTree, resolveCommand } from "./platform.mjs"
 import { BRIEF, setup } from "./project-draft.mjs"
 import { codexContext, linksFrom, modelLabel, needsFromReply, readProgress, ruleFor, short, toolDetail } from "./progress.mjs"
 
@@ -104,11 +104,6 @@ const HANDOVER_SHOWN = "Write a handover for a fresh conversation (nothing is ch
 const now = () => new Date().toISOString()
 const clock = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })
 const isActive = (r) => r.status === "queued" || r.status === "running"
-
-function alive(pid) {
-  if (!pid) return false
-  try { process.kill(pid, 0); return true } catch { return false }
-}
 
 const killGroup = killTree
 
@@ -240,6 +235,9 @@ function cleanQuestions(list) {
 // The child's environment: without CLAUDECODE, so a desk started from inside a Claude Code session can still run it.
 function childEnv(extra) {
   const env = { ...process.env, ...extra }
+  // Run-specific credentials go to the MCP helper via its config. Never pass
+  // the desk login or an enclosing run's credentials to a CLI or its tools.
+  for (const key of Object.keys(env)) if (/^DESK_(?:TOKEN|ASK_TOKEN|ASK_URL)$/i.test(key)) delete env[key]
   delete env.CLAUDECODE
   delete env.CLAUDE_CODE_ENTRYPOINT
   return env
@@ -258,7 +256,7 @@ export class Desk {
   recover() {
     for (const r of this.store.requests) {
       if (r.status !== "running") continue
-      if (alive(r.pid)) killGroup(r.pid, "SIGKILL")
+      if (isRunProcess(r, this.providerOf(r) === "openai" ? this.config.codex : this.config.claude)) killGroup(r.pid, "SIGKILL")
       this.settle(r, { status: "failed", error: "Interrupted: the server restarted while this was running. Send it again to retry." })
     }
     this.pump()
@@ -271,7 +269,7 @@ export class Desk {
     if (!body && !pics.list.length) return { ok: false, message: "Type a message first." }
     if (!body) body = pics.list.length === 1 ? "Look at the attached image." : "Look at the attached images."
     if (from && body.length > 40000) return { ok: false, message: "That message is over 40,000 characters." }
-    const pick = this.models[model] ? model : this.threadModel(thread || from?.thread)
+    const pick = Object.hasOwn(this.models, model) ? model : this.threadModel(thread || from?.thread)
     if (thread && !this.store.thread(thread).length) return { ok: false, message: "That conversation no longer exists." }
     // A message to a conversation whose Claude reply is still working goes straight into that run, as typing into the
     // terminal mid-run does: it reads it after its current step. A different model, or Codex, waits its turn instead.
@@ -370,14 +368,22 @@ export class Desk {
     const old = r.thread
     const fresh = randomUUID()
     const title = s.titles[old] || short(this.store.thread(old)[0].text, 60)
-    this.store.add({ id: randomBytes(6).toString("hex"), thread: fresh, kind: "handover", text: `Handover from “${title}”`, result: text,
-      status: "done", model: r.model, provider: this.providerOf(r), modelLabel: r.modelLabel, at: now(), finishedAt: now(), from: old,
-      ...(r.project ? { project: r.project } : {}) })
+    const oldMeta = s.meta[old], archived = s.archived[old]
     s.titles[fresh] = short(`${title.replace(/ \(continued\)$/, "")} (continued)`, 160)
     s.meta[fresh] = { ...s.meta[fresh], handoverFrom: old, model: this.threadModel(old), style: this.threadStyle(old) }
     s.meta[old] = { ...s.meta[old], handoverTo: fresh }
     s.archived[old] = now()
-    this.store.save()
+    try {
+      this.store.add({ id: randomBytes(6).toString("hex"), thread: fresh, kind: "handover", text: `Handover from “${title}”`, result: text,
+        status: "done", model: r.model, provider: this.providerOf(r), modelLabel: r.modelLabel, at: now(), finishedAt: now(), from: old,
+        ...(r.project ? { project: r.project } : {}) })
+    } catch (error) {
+      delete s.titles[fresh]
+      delete s.meta[fresh]
+      if (oldMeta) s.meta[old] = oldMeta; else delete s.meta[old]
+      if (archived) s.archived[old] = archived; else delete s.archived[old]
+      throw error
+    }
   }
 
   // A run another program on this computer asked for (/api/run): a Claude message under its own profile, in a
@@ -392,7 +398,7 @@ export class Desk {
     // A "chat" turn (the user, 2026-12-17: an item's conversation is a normal conversation of its project): no profile,
     // the desk's own rules, tools, permission prompts and question cards, as any message typed on the page; the
     // item's mode and model, else the model asked for, else the desk's chosen model.
-    if (profile && typeof profile === "object" && profile.kind === "chat") return this.chat({ body, thread, project, model: chosen || (this.models[model] ? model : this.chosenModel()), title, workbench, images, away: item?.style === "handoff" })
+    if (profile && typeof profile === "object" && profile.kind === "chat") return this.chat({ body, thread, project, model: chosen || (Object.hasOwn(this.models, model) ? model : this.chosenModel()), title, workbench, images, away: item?.style === "handoff" })
     const pick = chosen || (this.models[model] && this.models[model].provider === "claude" ? model : "")
     if (!pick) return { ok: false, message: `Unknown Claude model: ${model}` }
     const away = item?.style === "handoff"
@@ -481,11 +487,13 @@ export class Desk {
     const text = `${source} stopped at its usage limit partway through the message below. Take it over: first check what is already done (git status, git diff, the files involved) and do not redo it, then finish the task.\n\nThe message:\n${asked}`
     const nid = randomBytes(6).toString("hex")
     // Persist the new run and the runner's pointer to it in the same store write.
-    r.overflowed = nid
-    this.store.insertAfter(r.id, { id: nid, thread: r.thread, text, shown: `${auto ? dest + " took over automatically" : "Continue with " + dest} (${source} hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
+    const takeover = { id: nid, thread: r.thread, text, shown: `${auto ? dest + " took over automatically" : "Continue with " + dest} (${source} hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
       ...(auto ? { auto: true } : {}), ...(r.sentFrom ? { sentFrom: r.sentFrom } : {}), ...(workbench ? { profile: r.profile } : {}),
       images: [...(r.images || []), ...(r.steers || []).flatMap((s) => s.images || [])],
-      ...target, at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.chat ? { chat: true } : {}), ...(r.project ? { project: r.project } : {}) })
+      ...target, at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.chat ? { chat: true } : {}), ...(r.project ? { project: r.project } : {}) }
+    r.overflowed = nid
+    try { this.store.insertAfter(r.id, takeover) }
+    catch (error) { delete r.overflowed; throw error }
     this.pump()
     return { ok: true, id: nid, thread: r.thread, message: `${dest} is taking it over.` }
   }
@@ -601,22 +609,42 @@ export class Desk {
       this.onChange()
       return { ok: true, message: "Cancelled." }
     }
-    this.store.update(id, { stopRequested: true })
     const job = this.jobs.get(id)
-    if (job) {
-      killGroup(job.child.pid, "SIGTERM")
-      setTimeout(() => { if (this.jobs.has(id)) killGroup(job.child.pid, "SIGKILL") }, KILL_GRACE_MS).unref()
-    }
+    try { this.store.update(id, { stopRequested: true }) }
+    finally { if (job) this.stopJob(id, job) }
     return { ok: true, message: "Stopping." }
   }
 
+  stopJob(id, job) {
+    if (job.killTimer) return
+    job.open = false
+    clearTimeout(job.timer)
+    clearInterval(job.watch)
+    this.endAsks(id)
+    job.child.stdin?.destroy()
+    killGroup(job.child.pid, "SIGTERM")
+    job.killTimer = setTimeout(() => {
+      if (this.jobs.get(id) === job) killGroup(job.child.pid, "SIGKILL")
+    }, KILL_GRACE_MS)
+    job.killTimer.unref()
+  }
+
   stopAll() {
-    for (const [id, job] of this.jobs) { this.store.update(id, { stopRequested: true }); killGroup(job.child.pid, "SIGTERM") }
+    this.shuttingDown = true
+    for (const cancel of this.helpers || []) cancel()
+    if (!this.jobs.size) return
+    for (const [id, job] of this.jobs) {
+      const row = this.store.find(id)
+      if (row) row.stopRequested = true
+      this.stopJob(id, job)
+    }
+    try { this.store.save() }
+    catch (error) { console.error("Could not persist shutdown status", error.code || "write failed") }
   }
 
   chosenModel() {
     const m = this.store.state.model || this.config.defaultModel
-    return this.models[m] ? m : "sonnet"
+    return Object.hasOwn(this.models, m) ? m : "sonnet"
   }
 
   // Careful mode / Hand off mode, per conversation (meta.style; the user, 2026-12-16). A conversation from before that
@@ -737,6 +765,8 @@ export class Desk {
   // Start the oldest queued messages while slots are free: one per conversation, and no more per project than its
   // maxRunning (1 unless set), so two conversations never edit the same repo at once.
   pump() {
+    if (this.shuttingDown) return
+    let retry = false
     const running = this.store.requests.filter((r) => r.status === "running")
     const busy = new Set(running.map((r) => r.thread))
     const inProject = new Map()
@@ -747,14 +777,15 @@ export class Desk {
     for (const r of this.store.requests) {
       if (this.jobs.size >= this.config.maxParallel) break
       if (r.status !== "queued" || busy.has(r.thread)) continue
+      busy.add(r.thread) // Even a project-blocked writer holds its place ahead of later reads.
       const p = this.project(r.project)
       if (p && writes(r) && (inProject.get(p.id) || 0) >= p.maxRunning) continue
-      // A queued message waits behind any earlier message of its conversation that is still queued.
-      busy.add(r.thread)
       if (p && writes(r)) inProject.set(p.id, (inProject.get(p.id) || 0) + 1)
       this.reroute(r)
       this.start(r)
+      if (r.status === "failed") retry = true
     }
+    if (retry) setImmediate(() => this.pump())
     this.onChange()
   }
 
@@ -772,8 +803,9 @@ export class Desk {
     const all = this.store.thread(r.thread)
     const earlier = all.slice(0, all.findIndex((x) => x.id === r.id))
     const workbench = this.workbenchCodex(r)
-    const mine = this.providerOf(r) === "openai" && workbench ? [] : this.sameProvider(r)
-    const from = mine.length ? earlier.findIndex((x) => x.id === mine[mine.length - 1].id) + 1 : 0
+    const provider = this.providerOf(r)
+    const from = provider === "openai" && workbench ? 0 :
+      earlier.findLastIndex((x) => x.session && this.providerOf(x) === provider) + 1
     const unseen = earlier.slice(from).filter((x) => x.result &&
       (x.status === "done" || x.status === "stopped" || (workbench && x.profile && x.status === "failed")))
     let text = r.text
@@ -785,14 +817,27 @@ export class Desk {
     const ruleText = rules && rules.overflowed !== r.id ? rules.text : ""
     if (unseen.length) {
       const pics = (x) => (x.images?.length ? `\n[${x.images.length} image${x.images.length === 1 ? "" : "s"} attached]` : "")
-      const asked = (x) => (ruleText && x === rules ? "(The rules and brief given in full above.)"
+      const asked = (x) => (x.overflowed === r.id ? "(The original message is included in full below.)"
+        : ruleText && x === rules ? "(The rules and brief given in full above.)"
         : [x.text + pics(x), ...(x.steers || []).map((s) => s.text + pics(s))].join("\n\n(Added while it worked:)\n"))
       // A conversation started from a handover begins with it (written in the earlier conversation, no session of its own).
       const told = (x) => (x.kind === "handover" && x.from
         ? `Handover written at the end of an earlier conversation on this work (by ${x.modelLabel || x.model}):\n${x.result}`
         : `User:\n${asked(x)}\n\nReply (${x.modelLabel || x.model}):\n${x.result}`)
-      let story = unseen.map(told).join("\n\n---\n\n")
-      if (story.length > HANDOVER_KEEP) story = `[earlier messages left out]\n${story.slice(-HANDOVER_KEEP)}`
+      // Format newest first and stop as soon as the retained suffix is complete.
+      const parts = []
+      const divider = "\n\n---\n\n"
+      let left = HANDOVER_KEEP
+      for (let i = unseen.length - 1; i >= 0; i--) {
+        const part = told(unseen[i]) + (parts.length ? divider : "")
+        parts.push(part.slice(Math.max(0, part.length - left)))
+        left -= part.length
+        if (left <= 0) {
+          if (left < 0 || i > 0) parts.push("[earlier messages left out]\n")
+          break
+        }
+      }
+      const story = parts.reverse().join("")
       const lead = unseen[0].kind === "handover" && unseen[0].from && unseen.length === 1
         ? "This conversation continues earlier work. Treat the handover as context you already know; check the current state (files, git) before relying on it, and do not redo finished work."
         : "Earlier in this conversation, answered by another model. Treat it as context you already know; do not redo that work."
@@ -803,7 +848,7 @@ export class Desk {
       text = [r.profile.systemPrompt, "Use only the Workbench MCP tools for commands and file changes (edit_file for changes to existing files). Work from the existing item state, preserve partial work, and use the supplied result schema. Report any blocked work accurately.",
         ruleText && `The rules and brief this item's conversation started with (sent to Claude in full; every later turn, including the one below, works under them):\n\n${ruleText}`,
         text].filter(Boolean).join("\n\n---\n\n")
-    } else if (this.providerOf(r) === "openai" && !mine.length) text = `${this.systemPrompt(r)}${this.askToken(r) ? `\n\n${sendNote(r)}` : ""}${pushNote(this.project(r.project))}\n\n---\n\n${text}`
+    } else if (provider === "openai" && !from) text = `${this.systemPrompt(r)}${this.askToken(r) ? `\n\n${sendNote(r)}` : ""}${pushNote(this.project(r.project))}\n\n---\n\n${text}`
     if (this.providerOf(r) === "openai" && workbench) text = calendarNote() + "\n\n" + text
     if (this.providerOf(r) === "openai" && r.images?.length && /@img\d+\b/i.test(r.text)) {
       // Codex accepts images separately via ordered -i arguments. Use the saved names, even for duplicate uploads.
@@ -949,38 +994,57 @@ export class Desk {
   }
 
   start(r) {
-    const out = openSync(this.store.runFile(r.id), "a")
-    const err = openSync(this.store.errFile(r.id), "a")
-    const binary = this.providerOf(r) === "openai" ? this.config.codex : this.config.claude
-    let child
+    const claude = this.providerOf(r) === "claude"
+    const binary = claude ? this.config.claude : this.config.codex
+    let child, out, err, input
     try {
+      out = openSync(this.store.runFile(r.id), "a")
+      err = openSync(this.store.errFile(r.id), "a")
       const [program, ...lead] = resolveCommand(binary)
-      child = spawn(program, [...lead, ...this.args(r)], {
+      const args = this.args(r)
+      // A disappearing attachment or a bad prompt must fail before a CLI can
+      // be left waiting for stdin with a live permission token.
+      const prompt = this.prompt(r)
+      input = claude ? userLine(this.content(prompt, r.images || [])) : prompt
+      child = spawn(program, [...lead, ...args], {
         cwd: this.cwd(r), detached: true, windowsHide: true, stdio: ["pipe", out, err],
         // An MCP tool call (a question, a permission prompt) may wait for the person as long as the run may last.
         env: childEnv({ ...(this.providerOf(r) === "claude" ? r.profile?.env : {}), DESK_REQUEST_ID: r.id, DESK_THREAD_ID: r.thread, MCP_TOOL_TIMEOUT: String(this.toolSeconds(r) * 1000) }),
       })
     } catch (e) {
-      closeSync(out); closeSync(err)
+      this.endAsks(r.id)
       this.settle(r, { status: "failed", error: `Could not start ${binary}: ${e.message}` })
       return
+    } finally {
+      if (out !== undefined) closeSync(out)
+      if (err !== undefined) closeSync(err)
     }
-    closeSync(out); closeSync(err) // the child holds its own copies
     const job = { child, timedOut: false, open: false, sent: 0, limit: this.limitSeconds(r) }
     if (job.limit > 0) job.timer = setTimeout(() => {
       job.timedOut = true
-      killGroup(child.pid, "SIGTERM")
-      setTimeout(() => { if (this.jobs.has(r.id)) killGroup(child.pid, "SIGKILL") }, KILL_GRACE_MS).unref()
+      this.stopJob(r.id, job)
     }, job.limit * 1000)
     this.jobs.set(r.id, job)
-    this.store.update(r.id, { status: "running", startedAt: now(), pid: child.pid })
     child.on("error", (e) => this.finish(r.id, null, `Could not start ${binary}: ${e.message}`))
     child.on("close", (code) => this.finish(r.id, code))
     child.stdin.on("error", () => {}) // a run that dies at once closes stdin under us
-    if (this.providerOf(r) !== "claude") { child.stdin.end(this.prompt(r)); return }
+    try {
+      this.store.update(r.id, { status: "running", startedAt: now(), pid: child.pid })
+    } catch (error) {
+      // Don't send the prompt if we couldn't record ownership of this process.
+      // There may be no space for another save. Retire it in memory, too.
+      clearTimeout(job.timer)
+      this.jobs.delete(r.id)
+      this.endAsks(r.id)
+      child.stdin.destroy()
+      killGroup(child.pid, "SIGKILL")
+      Object.assign(r, { status: "failed", finishedAt: now(), pid: undefined, error: `Could not record run startup: ${error.message}` })
+      return
+    }
+    if (!claude) { child.stdin.end(input); return }
     // Claude: send the message and keep the input open. Once the run has answered every message it was sent (its newest
     // event is a result and it has read them all), close the input and it exits.
-    child.stdin.write(userLine(this.content(this.prompt(r), r.images || [])))
+    child.stdin.write(input)
     job.open = true
     job.sent = 1
     job.watch = setInterval(() => {
@@ -1008,6 +1072,7 @@ export class Desk {
     const job = this.jobs.get(id)
     if (!job) return
     clearTimeout(job.timer)
+    clearTimeout(job.killTimer)
     clearInterval(job.watch)
     job.open = false
     this.jobs.delete(id)
@@ -1074,20 +1139,18 @@ export class Desk {
         })
       } else capture(this.store.state, r, text)
     }
-    this.store.update(r.id, patch)
+    // Persist discovered commands and provider limits in the same write as the completed turn.
+    if (p.commands?.length) (this.store.state.commands ||= {})[r.project || ""] = p.commands.slice(0, 300)
     const limitKey = openai ? "codexLimit" : "claudeLimit"
     if (patch.limited) {
       const until = openai ? resetTime(p.codexError.replace(/try again (?:at|on) /i, "resets ").replace(/(\d)(?:st|nd|rd|th)?[,]? 20\d\d[,]? /i, "$1 ")) : resetTime(text)
       this.store.state[limitKey] = { at: now(), until: until?.toISOString() || null }
-      this.store.save()
-      if (this.autoCodex()) this.overflow({ id: r.id, auto: true })
     } else if (status === "done" && this.store.state[limitKey]) {
       delete this.store.state[limitKey]
-      this.store.save()
     }
+    this.store.update(r.id, patch)
+    if (patch.limited && this.autoCodex()) this.overflow({ id: r.id, auto: true })
     if (r.kind === "handover" && status === "done" && text.trim()) this.startFromHandover(this.store.find(r.id), text)
-    // The slash commands Claude offers in this project (its skills differ by folder), for the page's / menu.
-    if (p.commands?.length) (this.store.state.commands ||= {})[r.project || ""] = p.commands.slice(0, 300)
     if (status === "done" && this.config.autoTitle && !this.store.state.titles[r.thread] && this.store.thread(r.thread)[0].id === r.id) {
       this.makeTitle(r)
     }
@@ -1112,16 +1175,31 @@ export class Desk {
   }
 
   noTools(prompt, input, timeout) {
+    if (this.shuttingDown) return Promise.resolve("")
     return new Promise((resolve) => {
       const args = ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
         "--output-format", "text", "--system-prompt", prompt]
       let out = ""
       const [program, ...lead] = resolveCommand(this.config.claude)
-      const child = spawn(program, [...lead, ...args], { cwd: this.config.workdir, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: childEnv({}) })
-      const timer = setTimeout(() => { resolve(""); child.kill("SIGKILL") }, timeout)
+      const child = spawn(program, [...lead, ...args], { cwd: this.config.workdir, detached: true, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: childEnv({}) })
+      const finish = (result) => {
+        clearTimeout(timer)
+        this.helpers.delete(cancel)
+        resolve(result)
+      }
+      const cancel = () => {
+        finish("")
+        if (child.exitCode === null && child.signalCode === null) killGroup(child.pid, "SIGKILL")
+        child.stdout.destroy()
+        child.stdin.destroy()
+      }
+      this.helpers ??= new Set()
+      this.helpers.add(cancel)
+      const timer = setTimeout(cancel, timeout)
       child.stdout.setEncoding("utf8").on("data", (chunk) => { out += chunk })
-      child.on("error", () => { clearTimeout(timer); resolve("") })
-      child.on("close", (code) => { clearTimeout(timer); resolve(code === 0 ? out.trim() : "") })
+      child.stdout.on("error", cancel)
+      child.on("error", () => finish(""))
+      child.on("close", (code) => finish(code === 0 ? out.trim() : ""))
       child.stdin.on("error", () => {})
       child.stdin.end(input)
     }).catch(() => "")
@@ -1238,13 +1316,19 @@ export class Desk {
     const sender = this.runOfToken(token)
     const r = this.store.find(String(id || ""))
     if (!r || !sender || r.sentFrom?.request !== sender) return Promise.resolve({ ok: false, message: "Unknown message." })
+    // A sender waiting on a reply should receive the takeover result, not the usage-limit error.
+    const latest = () => {
+      const next = r.overflowed && this.store.find(r.overflowed)
+      return next && next.thread === r.thread && next.sentFrom?.request === sender ? next : r
+    }
     const answer = (x) => ({ ok: true, done: true, status: x.status, result: x.result || x.error || "", thread: x.thread })
-    if (!isActive(r)) return Promise.resolve(answer(r))
+    if (!isActive(latest())) return Promise.resolve(answer(latest()))
     return new Promise((resolve) => {
       const t0 = Date.now()
       const tick = setInterval(() => {
-        const x = this.store.find(r.id)
-        if (!x || !isActive(x)) { clearInterval(tick); resolve(x ? answer(x) : { ok: true, done: true, status: "gone", result: "" }) }
+        const x = latest()
+        if (this.runOfToken(token) !== sender) { clearInterval(tick); resolve({ ok: false, message: "That run ended." }) }
+        else if (!isActive(x)) { clearInterval(tick); resolve(answer(x)) }
         else if (Date.now() - t0 > ASK_HOLD_MS) { clearInterval(tick); resolve({ ok: true, done: false }) }
       }, 500)
     })
@@ -1276,6 +1360,10 @@ export class Desk {
     if (!request || !this.jobs.has(request)) return { ok: false, message: "That run is not running." }
     if (!["question", "permission", "send"].includes(kind)) return { ok: false, message: "Unknown kind of prompt." }
     const run = this.store.find(request) || {}
+    if (run.profile) {
+      const expected = this.providerOf(run) === "openai" && this.workbenchCodex(run) ? "permission" : "question"
+      if (kind !== expected) return { ok: false, message: "That prompt is unavailable for this run." }
+    }
     const away = run.style === "handoff"
     if (away && kind !== "send") return { ok: false, message: "Hand off mode does not wait for the user." }
     const clean = kind === "question" ? cleanQuestions(payload?.questions) : kind === "send" ? this.sendPlan(run, payload) : permissionPrompt(payload)
@@ -1326,6 +1414,9 @@ export class Desk {
   answer({ id, answers, allow, reason, fresh }) {
     const a = this.asks?.get(String(id || ""))
     if (!a || a.done) return { ok: false, message: "That question was already answered or its run ended." }
+    if ((a.kind === "send" || a.kind === "permission") && typeof allow !== "boolean") {
+      return { ok: false, message: "An explicit allow or deny decision is required." }
+    }
     if (a.kind === "send") {
       const why = String(reason || "").trim().slice(0, 2000)
       if (!allow) {
@@ -1372,11 +1463,11 @@ export class Desk {
   }
 
   // What the page polls: every message (newest first, replies cut), titles, open to-dos and settings.
-  snapshot() {
+  snapshot(liveOnly = false) {
     const s = this.store.state
-    const live = {}
-    const requests = [...s.requests].reverse().map((r) => {
-      const row = this.shown(r)
+    const rows = liveOnly ? [...this.jobs.keys()].map(id => this.store.find(id)).filter(Boolean) : s.requests
+    const requests = [...rows].reverse().map((r) => {
+      const row = liveOnly ? { id: r.id } : this.shown(r)
       if (r.status === "running") {
         row.timeoutSeconds = this.limitSeconds(r)
         const p = readProgress(this.store.runFile(r.id), 1)
@@ -1385,7 +1476,6 @@ export class Desk {
         row.lastStep = step ? { tool: step.tool, detail: step.detail, say: step.say && short(step.say, 400), user: step.user && short(step.user, 400) } : null
         row.modelLabel = (this.providerOf(r) === "openai" ? this.models[r.model]?.label : modelLabel(p.usage.modelId)) || undefined
         row.contextTokens = p.usage.contextTokens || undefined
-        live[r.id] = true
         const asking = this.asksOf(r.id)
         if (asking.length) row.asking = asking
       }
@@ -1393,14 +1483,17 @@ export class Desk {
       if (s.needsDone[r.id]) row.needs = undefined
       return row
     })
+    const current = { generatedAt: now(), today: localDay(), requests, claudeLimit: this.limitUntil(), codexLimit: this.limitUntil("openai") }
+    if (liveOnly) return current
+    const threads = [...new Set(s.requests.map(r => r.thread))]
     const labels = {}, providers = {}
     for (const [id, m] of Object.entries(this.models)) { labels[id] = m.label; providers[id] = m.provider }
     for (const r of s.requests) if (r.modelLabel && this.models[r.model]) labels[r.model] = r.modelLabel
     return {
-      generatedAt: now(), today: localDay(), calendar: s.calendar || [], requests, titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
-      threadModels: Object.fromEntries([...new Set(s.requests.map((r) => r.thread))].map((t) => [t, this.threadModel(t)])),
-      chosenModel: this.chosenModel(), wbItems: s.wbItems || {}, styles: Object.fromEntries([...new Set(s.requests.map((r) => r.thread))].map((t) => [t, this.threadStyle(t)])),
-      autoCodex: s.autoCodex !== false, claudeLimit: this.limitUntil(), codexLimit: this.limitUntil("openai"), timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
+      ...current, calendar: s.calendar || [], titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
+      threadModels: Object.fromEntries(threads.map((t) => [t, this.threadModel(t)])),
+      chosenModel: this.chosenModel(), wbItems: s.wbItems || {}, styles: Object.fromEntries(threads.map((t) => [t, this.threadStyle(t)])),
+      autoCodex: s.autoCodex !== false, timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
       projects: (this.config.projects || []).map((p) => ({ id: p.id, name: p.name, path: p.path, maxRunning: p.maxRunning, missing: p.missing, start: startText(p), end: endText(p) })),
       endText: END_TEXT, // End session in a conversation without a project
@@ -1417,9 +1510,14 @@ export class Desk {
     const p = { ...all, steps: all.steps.slice(start, start + 300) }
     let stderr = ""
     try {
-      const file = this.store.errFile(id)
-      const size = statSync(file).size
-      stderr = readFileSync(file, "utf8").slice(Math.max(0, size - 8000))
+      const fd = openSync(this.store.errFile(id), "r")
+      try {
+        const size = fstatSync(fd).size
+        // Up to three UTF-8 bytes per UTF-16 code unit, plus room for a split character.
+        const buf = Buffer.allocUnsafe(Math.min(size, 24004))
+        const count = readSync(fd, buf, 0, buf.length, size - buf.length)
+        stderr = buf.toString("utf8", 0, count).slice(-8000)
+      } finally { closeSync(fd) }
     } catch { /* no error output */ }
     return {
       ...this.shown(r), needs: this.store.state.needsDone[id] ? undefined : r.needs,
