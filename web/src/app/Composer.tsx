@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react"
 import { Archive, ArchiveRestore, ArrowUp, Flag, ImagePlus, Keyboard, Play, ShieldPlus } from "lucide-react"
 
+import { NewProject } from "./NewProject"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { local, type State, type Thread } from "@/shared/desk"
@@ -72,7 +73,7 @@ export function AutoCodexSwitch({ state }: { state: State }) {
   )
 }
 
-export function Composer({ t, state, text, setText, model, setModel, project, setProject, newStyle, setNewStyle, flash, boxRef, onSend, sending, onArchived, pics, setPics, onStart, onEnd }: {
+export function Composer({ t, state, text, setText, model, setModel, project, setProject, newStyle, setNewStyle, flash, boxRef, onSend, sending, onArchived, pics, setPics, onCreate, onStart, onEnd }: {
   t: Thread | null
   state: State
   text: string
@@ -90,6 +91,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
   onArchived: () => void
   pics: Pic[]
   setPics: (p: Pic[]) => void
+  onCreate: (prompt: string) => Promise<boolean>
   onStart: () => void // sends the project's starter (Start project, /start)
   onEnd: () => void // sends the conversation's closer (End session, /end)
 }) {
@@ -211,6 +213,7 @@ export function Composer({ t, state, text, setText, model, setModel, project, se
           <Select10 label="Project" value={project || "none"} onValueChange={(v) => setProject(v === "none" ? "" : v)}
             groups={projectOptions(state.projects)} title="The folder this conversation runs in. Its follow-ups stay in the same project." />
         )}
+        {!t && <NewProject disabled={sending} start={onCreate} />}
         {!t && startOf(state, project) && (
           <Button type="button" variant="outline" size="xs" className="gap-1 rounded-full" disabled={sending}
             title={`Sends: "${startOf(state, project)}"`} onClick={onStart}>

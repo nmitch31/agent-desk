@@ -247,6 +247,17 @@ export default function App() {
   const composer = (
     <Composer t={t} state={state} text={text} setText={setText} model={model} setModel={pickModel} project={project} setProject={setNewProject} newStyle={newStyle} setNewStyle={setNewStyle}
       flash={flash} boxRef={box} onSend={() => void send()} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
+      onCreate={async (prompt) => {
+        setSending(true)
+        try {
+          const res = await sendMessage(prompt, model, null, "", [], newStyle)
+          if (!res?.ok || !res.thread) return false
+          setProjectView("all")
+          setModelPick(null)
+          select(res.thread)
+          return true
+        } finally { setSending(false) }
+      }}
       onStart={() => void send(startOf(state, project))} onEnd={() => t && void send(endOf(state, t.project))} />
   )
   const startNew = () => { select(null); setModelPick(null); setNewStyle("careful"); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }

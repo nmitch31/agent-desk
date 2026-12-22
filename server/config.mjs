@@ -80,7 +80,8 @@ export function loadConfig(env = process.env) {
   }
   config.models = { ...CLAUDE_MODELS, ...openaiModels(env, config) }
   config.codexModel = codexModel(env, config)
-  config.projects = loadProjects(tilde(env.DESK_PROJECTS || join(ROOT, "projects.json")))
+  config.projectsFile = resolve(tilde(env.DESK_PROJECTS || join(ROOT, "projects.json")))
+  config.projects = loadProjects(config.projectsFile)
   return config
 }
 

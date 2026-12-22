@@ -102,6 +102,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
 
   const actions = {
     "/api/calendar": (b) => calendarAction(desk, workbench, b),
+    "/api/project-draft": (b) => desk.projectDraft(b),
     "/api/send": (b) => desk.send(b),
     "/api/stop": (b) => desk.stop(String(b.id || "")),
     "/api/review": (b) => desk.review(b),

@@ -12,6 +12,7 @@ import { otherCodexHooks } from "./codex-hooks.mjs"
 import { deskSettingsFile } from "./permissions.mjs"
 import { END_TEXT, endText, startText } from "./config.mjs"
 import { killTree, resolveCommand } from "./platform.mjs"
+import { BRIEF, setup } from "./project-draft.mjs"
 import { codexContext, linksFrom, modelLabel, needsFromReply, readProgress, ruleFor, short, toolDetail } from "./progress.mjs"
 
 const LIST_CUT = 600 // characters of each reply sent with the list; the page fetches the rest per message
@@ -1093,30 +1094,37 @@ export class Desk {
     this.onChange()
   }
 
-  // A short title for a new conversation, from a quick no-tools Haiku call. The first words of the message stand in
-  // until it answers, and stay if it fails.
-  makeTitle(r) {
-    const args = ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
-      "--output-format", "text", "--system-prompt", TITLE_PROMPT]
-    let out = ""
-    try {
+  async projectDraft({ summary }) {
+    if (typeof summary !== "string" || !summary.trim()) return { ok: false, message: "Enter a project summary." }
+    const brief = await this.noTools(BRIEF, summary.trim(), 120000)
+    if (!brief) return { ok: false, message: "Claude could not draft the prompt. Check your sign-in or usage limit and retry." }
+    return { ok: true, draft: [brief, "## Original idea", summary.trim(), setup(this.config.projectsFile)].join("\n\n") }
+  }
+
+  async makeTitle(r) {
+    const out = await this.noTools(TITLE_PROMPT, short(r.text, 2000), 60000)
+    const title = out.split("\n")[0].replace(/^["'#*\s]+|["'.*\s]+$/g, "")
+    if (title && title.length <= 80 && !this.store.state.titles[r.thread]) {
+      this.store.state.titles[r.thread] = title
+      this.store.save()
+      this.onChange()
+    }
+  }
+
+  noTools(prompt, input, timeout) {
+    return new Promise((resolve) => {
+      const args = ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+        "--output-format", "text", "--system-prompt", prompt]
+      let out = ""
       const [program, ...lead] = resolveCommand(this.config.claude)
       const child = spawn(program, [...lead, ...args], { cwd: this.config.workdir, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: childEnv({}) })
-      const timer = setTimeout(() => child.kill("SIGKILL"), 60000)
-      child.stdout.on("data", (b) => { out += b })
-      child.on("error", () => clearTimeout(timer))
-      child.on("close", (code) => {
-        clearTimeout(timer)
-        const title = out.trim().split("\n")[0].replace(/^["'#*\s]+|["'.*\s]+$/g, "")
-        if (code === 0 && title && title.length <= 80 && !this.store.state.titles[r.thread]) {
-          this.store.state.titles[r.thread] = title
-          this.store.save()
-          this.onChange()
-        }
-      })
+      const timer = setTimeout(() => { resolve(""); child.kill("SIGKILL") }, timeout)
+      child.stdout.setEncoding("utf8").on("data", (chunk) => { out += chunk })
+      child.on("error", () => { clearTimeout(timer); resolve("") })
+      child.on("close", (code) => { clearTimeout(timer); resolve(code === 0 ? out.trim() : "") })
       child.stdin.on("error", () => {})
-      child.stdin.end(short(r.text, 2000))
-    } catch { /* keep the stand-in title */ }
+      child.stdin.end(input)
+    }).catch(() => "")
   }
 
   // ---- Messages between conversations (send_to_project) ----

@@ -23,6 +23,8 @@ async function act(url: string, payload: Record<string, unknown>): Promise<Resul
   }
 }
 
+export const draftProject = (summary: string) => act("/api/project-draft", { summary }) as Promise<(Result & { draft?: string }) | null>
+
 export interface Attachment { name: string; type: string; data: string } // data: base64, no "data:" prefix
 export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = [], style: "careful" | "handoff" = "careful") =>
   act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(thread ? {} : { style }), ...(images.length ? { images } : {}) })
