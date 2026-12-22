@@ -898,6 +898,18 @@ describe("config", () => {
 })
 
 describe("file links", () => {
+  it("opens HTML pages with the registered app even when VS Code is installed", () => {
+    for (const name of ["My preview.html", "index.HTM", "Page.HTML"]) {
+      const file = join(tmpdir(), name)
+      const [program, args, how] = plan(file, 12, { editorPath: "Code.exe" })
+      assert.equal(how, "opened")
+      if (process.platform === "win32") {
+        assert.match(program, /explorer\.exe$/i)
+        assert.deepEqual(args, [`"${file}"`])
+      } else assert.deepEqual(args, [file])
+    }
+  })
+
   it("finds the file, reads a line off the end, and never runs anything", () => {
     const dir = mkdtempSync(join(tmpdir(), "desk-open-"))
     mkdirSync(join(dir, "src"))

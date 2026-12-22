@@ -1,5 +1,5 @@
 // File links in replies ("[sheet.xlsx](C:/.../sheet.xlsx)", "[Message.tsx](web/src/app/Message.tsx:204)"): a browser
-// page cannot open files on this computer, so a click asks the desk to. Nothing is ever run: documents, sheets and
+// page cannot open files on this computer, so a click asks the desk to. HTML pages, documents, sheets and
 // pictures open in their usual app, code and text files in VS Code, and anything else (programs, scripts with no
 // editor found, unknown types) is only shown, selected, in File Explorer.
 import { spawn } from "node:child_process"
@@ -9,15 +9,16 @@ import { fileURLToPath } from "node:url"
 
 import { onPath, WINDOWS } from "./platform.mjs"
 
-// Opened in the app Windows has for them. None of these types run code when opened.
+// Opened with their registered Windows app, including the browser for HTML pages.
 const DOCUMENT = new Set([
+  ".html", ".htm",
   ".xlsx", ".xlsm", ".xls", ".csv", ".ods", ".docx", ".doc", ".odt", ".rtf", ".pdf", ".pptx", ".ppt",
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".heic", ".mp4", ".mov", ".webm", ".mp3", ".wav", ".m4a",
 ])
 // Opened in the editor (where an editor is found), never run.
 const TEXT = new Set([
   ".md", ".markdown", ".txt", ".log", ".json", ".jsonl", ".yml", ".yaml", ".toml", ".ini", ".env", ".xml", ".svg",
-  ".html", ".htm", ".css", ".scss", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".php", ".liquid", ".py",
+  ".css", ".scss", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".php", ".liquid", ".py",
   ".rb", ".go", ".rs", ".java", ".cs", ".c", ".h", ".cpp", ".sh", ".ps1", ".cmd", ".bat", ".sql", ".gitignore",
 ])
 
