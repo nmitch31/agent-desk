@@ -315,6 +315,15 @@ export class Desk {
     return { ok: true, message: on ? "Auto switch on. Claude and Codex can take over for each other at usage limits." : "Auto switch off. Usage limits pause the reply." }
   }
 
+  // The desk can't see a usage reset bought or granted outside it: the user clears the saved limit by hand.
+  clearLimit(provider) {
+    const key = provider === "openai" ? "codexLimit" : provider === "claude" ? "claudeLimit" : null
+    if (!key) return { ok: false, message: "Choose Claude or Codex." }
+    delete this.store.state[key]
+    this.store.save()
+    return { ok: true, message: `${key === "codexLimit" ? "Codex" : "Claude"} will be tried again with the next message.` }
+  }
+
   limitUntil(provider = "claude") {
     const until = this.store.state[provider === "openai" ? "codexLimit" : "claudeLimit"]?.until
     return until && Date.parse(until) > Date.now() ? until : null

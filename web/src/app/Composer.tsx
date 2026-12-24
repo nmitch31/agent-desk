@@ -7,7 +7,7 @@ import { NewProject } from "./NewProject"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { local, type State, type Thread } from "@/shared/desk"
-import { archive, flash as showFlash, saveAutoCodex, saveImprove, saveStyle } from "@/shared/actions"
+import { archive, clearLimit, flash as showFlash, saveAutoCodex, saveImprove, saveStyle } from "@/shared/actions"
 import { cn } from "@/lib/utils"
 import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
 import { endOf, lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
@@ -168,12 +168,16 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
         )}
         {state.codexLimit && (
           <span className="text-amber-700 dark:text-amber-400">
-            Codex is at its usage limit until {local(state.codexLimit)}{state.autoCodex && !state.claudeLimit && codexPicked && !t?.workbench ? ". Claude will answer." : "."}
+            Codex is at its usage limit until {local(state.codexLimit)}{state.autoCodex && !state.claudeLimit && codexPicked && !t?.workbench ? ". Claude will answer." : "."}{" "}
+            <button type="button" onClick={() => void clearLimit("openai")} title="Used a usage reset? Clear the saved limit so the next message tries Codex"
+              className="underline underline-offset-2 hover:text-foreground">Try again now</button>
           </span>
         )}
         {state.claudeLimit && (
           <span className="text-amber-700 dark:text-amber-400">
-            Claude is at its usage limit until {local(state.claudeLimit)}{state.autoCodex && !state.codexLimit && state.codex && (state.providers[model] || "claude") === "claude" && !t?.workbench ? ": this goes to Codex." : "."}
+            Claude is at its usage limit until {local(state.claudeLimit)}{state.autoCodex && !state.codexLimit && state.codex && (state.providers[model] || "claude") === "claude" && !t?.workbench ? ": this goes to Codex." : "."}{" "}
+            <button type="button" onClick={() => void clearLimit("claude")} title="Used a usage reset? Clear the saved limit so the next message tries Claude"
+              className="underline underline-offset-2 hover:text-foreground">Try again now</button>
           </span>
         )}
       </div>

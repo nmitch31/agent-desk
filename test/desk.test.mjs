@@ -688,6 +688,17 @@ describe("desk end to end with a fake claude", () => {
     s = await until((s) => find(s, f.id)?.status === "done")
     assert.equal(s.codexLimit, null)
     await post("/api/autocodex", { on: true })
+
+    // A usage reset the desk can't see: "Try again now" clears the saved limit and the next message goes to Codex again.
+    const g = await send("codexquota")
+    s = await until((s) => find(s, find(s, g.id)?.overflowed)?.status === "done")
+    assert.ok(Date.parse(s.codexLimit) > Date.now())
+    assert.equal((await (await post("/api/clear-limit", { provider: "nope" })).json()).ok, false)
+    assert.equal((await (await post("/api/clear-limit", { provider: "openai" })).json()).ok, true)
+    assert.equal((await state()).codexLimit, null)
+    const h = await send("after the reset")
+    s = await until((s) => find(s, h.id)?.status === "done")
+    assert.deepEqual([find(s, h.id).provider, find(s, h.id).switched], ["openai", undefined])
   })
 
   it("saves the next model only for the selected conversation", async () => {
