@@ -303,7 +303,7 @@ function ItemComposer({ root, month, state, step, routes, waiting, visual, busy,
   // Only a Claude turn takes messages mid-run; while a Codex second opinion works, Discuss and Adjust queue behind it.
   const working = thread?.items.find((r) => r.status === "running" && r.provider !== "openai")
   const prompt = usePromptReview(!!item?.improve, async improve =>
-    !!(await saveWbItem(month, root, { improve }))?.ok, text, sending)
+    !!(await saveWbItem(month, root, { improve }))?.ok, text, sending, thread ? { thread: thread.id } : {})
   const [action, setAction] = useState<"steer" | "say" | "wrong">("say")
   const [target, setTarget] = useState("")
   const destination = [step, thread?.id, working?.id].join(":")

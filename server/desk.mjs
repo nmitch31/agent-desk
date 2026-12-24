@@ -12,7 +12,7 @@ import { otherCodexHooks } from "./codex-hooks.mjs"
 import { deskSettingsFile } from "./permissions.mjs"
 import { END_TEXT, endText, startText } from "./config.mjs"
 import { isRunProcess, killTree, resolveCommand } from "./platform.mjs"
-import { BRIEF, IMPROVE, setup } from "./project-draft.mjs"
+import { BRIEF, BRIEF_REVISE, IMPROVE, REVISE, joinDraft, setup, splitDraft } from "./project-draft.mjs"
 import { codexContext, linksFrom, modelLabel, needsFromReply, readProgress, ruleFor, short, toolDetail } from "./progress.mjs"
 
 const LIST_CUT = 600 // characters of each reply sent with the list; the page fetches the rest per message
@@ -20,6 +20,15 @@ const KILL_GRACE_MS = 5000
 const TITLE_PROMPT = "Write a title of 3 to 7 words for the request below, as a to-do list would name it. Reply with the title only: no quotes, no punctuation at the end."
 
 const HANDOVER_KEEP = 24000 // characters of earlier messages handed to a model that has not seen them
+const IMPROVE_KEEP = 16000 // characters of the conversation's latest turns given to the prompt drafter
+
+// Long text keeps its start and its end (a reply's summary and its "What you need to do" list).
+function clip(value, limit) {
+  const text = String(value ?? "").trim()
+  if (text.length <= limit) return text
+  const head = Math.floor(limit / 3)
+  return `${text.slice(0, head)}\n[…]\n${text.slice(text.length - (limit - head))}`
+}
 
 function strictOutputSchema(schema) {
   if (schema.type === "array") return { ...schema, items: strictOutputSchema(schema.items) }
@@ -1196,18 +1205,60 @@ export class Desk {
     return { ok: true }
   }
 
-  async improvePrompt({ text }) {
-    if (typeof text !== "string" || !text.trim()) return { ok: false, message: "Type a message first." }
-    const draft = await this.noTools(IMPROVE, text.trim(), 120000)
-    if (!draft?.trim()) return { ok: false, message: "Haiku couldn't draft the prompt. Check your Claude sign-in or usage limit." }
-    return { ok: true, draft: draft.trim() }
+  // What the prompt drafter is told about where the message goes: the project and the conversation's latest turns, so
+  // "it" or "that step" can be named (the way a chat that wrote the last prompt knows the project's standing).
+  improveContext({ thread, project }) {
+    const items = typeof thread === "string" ? this.store.thread(thread) : []
+    const proj = this.project(items[0]?.project ?? (typeof project === "string" ? project : ""))
+    const lines = []
+    if (proj) lines.push(`Project: ${proj.name} (id ${proj.id}, folder ${proj.path})`)
+    const title = items.length && this.store.state.titles[thread]
+    if (title) lines.push(`Conversation title: ${title}`)
+    if (items.length) {
+      const turns = []
+      let left = IMPROVE_KEEP
+      for (let i = items.length - 1; i >= 0 && left > 0; i--) {
+        const x = items[i]
+        const asked = clip(x.shown || x.text, 2500)
+        const reply = x.result ? clip(x.result, 6000) : x.status === "running" ? "(still working)" : x.status === "queued" ? "(waiting its turn)" : ""
+        const part = `User:\n${asked}${reply ? `\n\nReply:\n${reply}` : ""}`
+        turns.push(part.slice(0, left))
+        left -= part.length
+      }
+      if (left <= 0 || turns.length < items.length) turns.push("[earlier turns left out]")
+      lines.push(`Latest turns, oldest first:\n\n${turns.reverse().join("\n\n---\n\n")}`)
+    }
+    return lines.length ? `<context>\n${lines.join("\n\n")}\n</context>\n\n` : ""
   }
 
-  async projectDraft({ summary }) {
+  async improvePrompt({ text, thread, project, draft, changes }) {
+    if (typeof text !== "string" || !text.trim()) return { ok: false, message: "Type a message first." }
+    const revise = typeof changes === "string" && changes.trim() && typeof draft === "string" && draft.trim()
+    const context = this.improveContext({ thread, project })
+    const message = revise
+      ? `<message>\n${text.trim()}\n</message>\n\n<current_draft>\n${draft.trim()}\n</current_draft>\n\n<requested_changes>\n${changes.trim()}\n</requested_changes>`
+      : context ? `<message>\n${text.trim()}\n</message>` : text.trim()
+    const out = await this.noTools(revise ? IMPROVE + REVISE : IMPROVE, context + message, 120000)
+    if (!out?.trim()) return { ok: false, message: "Haiku couldn't draft the prompt. Check your Claude sign-in or usage limit." }
+    return { ok: true, draft: out.trim() }
+  }
+
+  // raw: the summary as typed plus the setup section, no drafting. draft + changes: revise the brief part of an edited
+  // draft; the original idea gains the changes and the setup section stays word for word.
+  async projectDraft({ summary, raw, draft, changes }) {
     if (typeof summary !== "string" || !summary.trim()) return { ok: false, message: "Enter a project summary." }
+    const setupText = setup(this.config.projectsFile)
+    if (raw === true) return { ok: true, draft: joinDraft(summary.trim(), "", setupText) }
+    if (typeof changes === "string" && changes.trim() && typeof draft === "string" && draft.trim()) {
+      const parts = splitDraft(draft)
+      const idea = parts.idea || summary.trim()
+      const brief = await this.noTools(BRIEF_REVISE, `<original_idea>\n${idea}\n</original_idea>\n\n<current_draft>\n${parts.brief}\n</current_draft>\n\n<requested_changes>\n${changes.trim()}\n</requested_changes>`, 120000)
+      if (!brief) return { ok: false, message: "Claude could not revise the prompt. Check your sign-in or usage limit and retry." }
+      return { ok: true, draft: joinDraft(brief, `${idea}\n\nAdded later:\n${changes.trim()}`, parts.setup) }
+    }
     const brief = await this.noTools(BRIEF, summary.trim(), 120000)
     if (!brief) return { ok: false, message: "Claude could not draft the prompt. Check your sign-in or usage limit and retry." }
-    return { ok: true, draft: [brief, "## Original idea", summary.trim(), setup(this.config.projectsFile)].join("\n\n") }
+    return { ok: true, draft: joinDraft(brief, summary.trim(), setupText) }
   }
 
   async makeTitle(r) {

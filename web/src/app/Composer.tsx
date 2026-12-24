@@ -117,7 +117,7 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
     if (t) return !!(await saveImprove(t.id, on))?.ok
     setNewImprove(on)
     return true
-  }, text, sending)
+  }, text, sending, t ? { thread: t.id } : { project })
   const send = () => {
     if (!canSend) return
     if (prompt.active) void prompt.generate()

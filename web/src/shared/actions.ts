@@ -23,9 +23,14 @@ async function act(url: string, payload: Record<string, unknown>): Promise<Resul
   }
 }
 
-export const improvePrompt = (text: string) => act("/api/improve-prompt", { text }) as Promise<(Result & { draft?: string }) | null>
+// where: the conversation (or, for a new one, the picked project) whose latest turns the drafter reads.
+// revise: the current draft and what to change in it (Adjust further).
+export const improvePrompt = (text: string, where: { thread?: string; project?: string } = {}, revise?: { draft: string; changes: string }) =>
+  act("/api/improve-prompt", { text, ...where, ...revise }) as Promise<(Result & { draft?: string }) | null>
 export const saveImprove = (thread: string, improve: boolean) => act("/api/improve-setting", { thread, improve })
-export const draftProject = (summary: string) => act("/api/project-draft", { summary }) as Promise<(Result & { draft?: string }) | null>
+// raw: no drafting, just the summary plus the setup section. revise: change an edited draft as asked.
+export const draftProject = (summary: string, opts: { raw?: boolean; draft?: string; changes?: string } = {}) =>
+  act("/api/project-draft", { summary, ...opts }) as Promise<(Result & { draft?: string }) | null>
 
 export interface Attachment { name: string; type: string; data: string } // data: base64, no "data:" prefix
 export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = [], style: "careful" | "handoff" = "careful", improve = false) =>
