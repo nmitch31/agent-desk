@@ -79,6 +79,13 @@ function run(prompt) {
   if (cue(prompt).includes("sleep")) return setInterval(() => {}, 1000)
   if (cue(prompt).includes("slowly")) return setTimeout(() => finish(prompt, prompt.trim()), 1500) // works a moment first
   if (cue(prompt).includes("steer")) { waiting = (added) => finish(prompt, `${prompt.trim()} + ${added}`); return }
+  // "bgjob": a background job keeps the CLI alive after its result; when the job ends it wakes the session, which
+  // answers again (hits the limit again with "overlimit"), and only then does the CLI exit.
+  if (cue(prompt).includes("bgjob")) {
+    holding = true
+    finish(prompt, prompt.trim())
+    return setTimeout(() => { finish(prompt, `${prompt.trim()} (after the job)`); process.exit(0) }, 1500)
+  }
   finish(prompt, prompt.trim())
 }
 
@@ -122,4 +129,5 @@ lines.on("line", (line) => {
   if (first) { first = false; run(text) } else if (waiting) { const w = waiting; waiting = null; w(text) }
 })
 let suggest = false
-lines.on("close", () => { if (suggest) out({ type: "prompt_suggestion", suggestion: "run the tests", uuid: "s1" }); process.exit(0) })
+let holding = false
+lines.on("close", () => { if (holding) return; if (suggest) out({ type: "prompt_suggestion", suggestion: "run the tests", uuid: "s1" }); process.exit(0) })

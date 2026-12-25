@@ -20,6 +20,7 @@ const KILL_GRACE_MS = 5000
 const TITLE_PROMPT = "Write a title of 3 to 7 words for the request below, as a to-do list would name it. Reply with the title only: no quotes, no punctuation at the end."
 
 const HANDOVER_KEEP = 24000 // characters of earlier messages handed to a model that has not seen them
+const RESUME_GRACE_MS = 60000 // wait this long past Claude's reset time before resuming a paused Hand off reply
 const IMPROVE_KEEP = 16000 // characters of the conversation's latest turns given to the prompt drafter
 
 // Long text keeps its start and its end (a reply's summary and its "What you need to do" list).
@@ -265,6 +266,9 @@ export class Desk {
 
   // A restart leaves nothing running: stop any run the previous process left behind and mark it interrupted.
   recover() {
+    clearInterval(this.resumeTimer)
+    this.resumeTimer = setInterval(() => this.resumeAfterReset(), 60000)
+    this.resumeTimer.unref?.()
     for (const r of this.store.requests) {
       if (r.status !== "running") continue
       if (isRunProcess(r, this.providerOf(r) === "openai" ? this.config.codex : this.config.claude)) killGroup(r.pid, "SIGKILL")
@@ -490,15 +494,46 @@ export class Desk {
     return { ok: true, id, thread: last.thread, message: "Asked Codex for a second opinion." }
   }
 
-  // Insert the takeover before any queued follow-up in this conversation.
-  overflow({ id, auto = false }) {
+  // A Hand off reply that paused because both providers were at their limits (no takeover possible), with Claude's reset
+  // time known, waits for Claude: resumeAfterReset hands it to Claude once that time has passed (the user, 2026-12-24).
+  markWaitClaude(r) {
+    if (!r || r.style !== "handoff" || r.overflowed || (r.kind && r.kind !== "overflow") || r.readOnly || this.hops(r) >= 2) return
+    if ((this.store.state.meta[r.thread]?.workbench || r.profile) && !r.chat) return
+    const until = this.store.state.claudeLimit?.until
+    if (until && Date.parse(until) > Date.now()) this.store.update(r.id, { waitClaude: until })
+  }
+
+  // Runs every minute. Due once Claude's saved limit has passed (plus a minute), or was cleared (Try again now, or a
+  // Claude reply that worked). Dropped when the conversation has moved on or was archived.
+  resumeAfterReset() {
+    if (this.shuttingDown || !this.autoCodex()) return
+    const limit = this.store.state.claudeLimit
+    const due = !limit || (!!limit.until && Date.parse(limit.until) + RESUME_GRACE_MS <= Date.now())
+    for (const r of this.store.requests.filter((x) => x.waitClaude)) {
+      const items = this.store.thread(r.thread)
+      if (r.overflowed || r.status !== "failed" || items.at(-1)?.id !== r.id || this.store.state.archived[r.thread]) {
+        this.store.update(r.id, { waitClaude: null })
+        continue
+      }
+      if (!due || items.some(isActive)) continue
+      const model = this.providerOf(r) === "claude" ? r.model
+        : this.models[this.config.defaultModel]?.provider === "claude" ? this.config.defaultModel : "sonnet"
+      this.store.update(r.id, { waitClaude: null })
+      this.overflow({ id: r.id, auto: true, target: { model, provider: "claude" }, resumed: true })
+    }
+  }
+
+  // Insert the takeover before any queued follow-up in this conversation. target: a provider chosen by the caller
+  // (resumeAfterReset), else the fallback.
+  overflow({ id, auto = false, target: chosen, resumed = false }) {
     const r = this.store.find(String(id || ""))
     if (!r) return { ok: false, message: "Unknown message." }
     if (!r.limited || r.status !== "failed") return { ok: false, message: "That reply did not hit a usage limit." }
     if (r.overflowed) return { ok: false, message: "That reply already has a takeover." }
-    const target = this.fallback(r)
+    const target = chosen || this.fallback(r)
     if (!target) return { ok: false, message: "No eligible provider is available for this reply." }
-    const [source, dest] = target.provider === "claude" ? ["Codex", "Claude"] : ["Claude", "Codex"]
+    const source = this.providerOf(r) === "openai" ? "Codex" : "Claude"
+    const dest = target.provider === "claude" ? "Claude" : "Codex"
     const workbench = this.workbenchCodex(r)
     if (this.store.state.meta[r.thread]?.workbench && !r.chat && (!workbench || !auto)) return { ok: false, message: "This Workbench run cannot be taken over here. Use its item card." }
     const items = this.store.thread(r.thread)
@@ -515,7 +550,8 @@ export class Desk {
     const text = `${source} stopped at its usage limit partway through the message below. Take it over: first check what is already done (git status, git diff, the files involved) and do not redo it, then finish the task.\n\nThe message:\n${asked}`
     const nid = randomBytes(6).toString("hex")
     // Persist the new run and the runner's pointer to it in the same store write.
-    const takeover = { id: nid, thread: r.thread, text, shown: `${auto ? dest + " took over automatically" : "Continue with " + dest} (${source} hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
+    const lead = resumed ? `${dest} picked this up again after its usage limit reset` : auto ? `${dest} took over automatically` : `Continue with ${dest}`
+    const takeover = { id: nid, thread: r.thread, text, shown: `${lead} (${source} hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
       ...(auto ? { auto: true } : {}), hops: this.hops(r) + 1, ...(r.sentFrom ? { sentFrom: r.sentFrom } : {}), ...(workbench ? { profile: r.profile } : {}),
       images: [...(r.images || []), ...(r.steers || []).flatMap((s) => s.images || [])],
       ...target, at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.chat ? { chat: true } : {}), ...(r.project ? { project: r.project } : {}) }
@@ -659,6 +695,7 @@ export class Desk {
 
   stopAll() {
     this.shuttingDown = true
+    clearInterval(this.resumeTimer)
     for (const cancel of this.helpers || []) cancel()
     if (!this.jobs.size) return
     for (const [id, job] of this.jobs) {
@@ -1193,7 +1230,7 @@ export class Desk {
       delete this.store.state[limitKey]
     }
     this.store.update(r.id, patch)
-    if (patch.limited && this.autoCodex()) this.overflow({ id: r.id, auto: true })
+    if (patch.limited && this.autoCodex() && !this.overflow({ id: r.id, auto: true }).ok) this.markWaitClaude(this.store.find(r.id))
     if (r.kind === "handover" && status === "done" && text.trim()) this.startFromHandover(this.store.find(r.id), text)
     if (status === "done" && this.config.autoTitle && !this.store.state.titles[r.thread] && this.store.thread(r.thread)[0].id === r.id) {
       this.makeTitle(r)

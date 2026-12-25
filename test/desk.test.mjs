@@ -468,6 +468,28 @@ describe("desk end to end with a fake claude", () => {
     await post("/api/autocodex", { on: true })
   })
 
+  it("lets background jobs finish after a limit, then Codex takes over when the run ends at the limit", async () => {
+    const find = (s, id) => s.requests.find((r) => r.id === id)
+    await post("/api/autocodex", { on: true })
+    const a = await (await post("/api/send", { text: "overlimit bgjob render", model: "sonnet", style: "handoff" })).json()
+    // The first limit result arrives while the job still runs: nothing is stopped and nothing takes over yet.
+    await until((s) => find(s, a.id)?.status === "running")
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    let s = await state()
+    assert.equal(find(s, a.id).status, "running")
+    assert.equal(s.requests.filter((r) => r.thread === a.thread).length, 1)
+    s = await until((s) => find(s, find(s, a.id)?.overflowed)?.status === "done", 30000)
+    assert.deepEqual([find(s, a.id).status, find(s, a.id).limited], ["failed", true])
+    assert.match(find(s, a.id).result || "", /limit[\s\S]*---[\s\S]*limit/) // both answers: before and after the job
+    assert.equal(find(s, find(s, a.id).overflowed).provider, "openai")
+
+    await post("/api/autocodex", { on: false })
+    const e = await (await post("/api/send", { text: "clear it", model: "sonnet" })).json()
+    s = await until((s) => find(s, e.id)?.status === "done")
+    assert.equal(s.claudeLimit, null)
+    await post("/api/autocodex", { on: true })
+  })
+
   it("keeps Claude's suggested follow-up on its reply (the terminal's Tab suggestion)", async () => {
     const find = (s, id) => s.requests.find((r) => r.id === id)
     const a = await (await post("/api/send", { text: "suggestme a next step", model: "sonnet" })).json()

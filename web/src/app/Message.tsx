@@ -174,7 +174,11 @@ function ReplyActions({ t, r, codex }: { t: Thread; r: Request; codex: string | 
   const review = !!codex && claude && r.status === "done" && r.kind !== "handover"
   const takeover = !!codex && !r.kind && !r.switched && r.status === "failed" && !!r.limited && !t.workbench && !r.overflowed
   const handover = r.status === "done" && r.kind !== "handover" && !t.workbench && !t.handoverTo && !t.active
-  if (!review && !takeover && !handover) return null
+  // Both providers at their limits in Hand off: the desk hands this reply to Claude after its reset time.
+  const waiting = r.waitClaude && r.status === "failed" && !r.overflowed
+    ? <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">Paused at the usage limit. Claude picks this up again by itself after its limit resets ({new Date(r.waitClaude).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}), unless you send something first.</p>
+    : null
+  if (!review && !takeover && !handover) return waiting
   const row = (key: string, icon: ReactNode, label: string, act: () => void, note: string) => (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <Button type="button" size="xs" variant="outline" disabled={!!sent} className="gap-1 rounded-full" onClick={() => { setSent(key); act() }}>
@@ -185,6 +189,7 @@ function ReplyActions({ t, r, codex }: { t: Thread; r: Request; codex: string | 
   )
   return (
     <div className="mt-3 flex flex-col gap-2">
+      {waiting}
       {review && row("review", <MessagesSquare className="size-3" />, "Second opinion from Codex", () => void askReview(t.id),
         `Codex reviews this reply and its changes in a read-only sandbox${t.workbench ? "; the item's next turn sees what it said" : ""}.`)}
       {takeover && row("overflow", <Forward className="size-3" />, claude ? "Continue with Codex" : "Continue with Claude", () => void overflowReply(r.id),

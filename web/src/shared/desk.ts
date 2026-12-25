@@ -57,6 +57,7 @@ export interface Request {
   from?: string
   sentFrom?: { thread: string; request: string; title: string; auto?: boolean; depth?: number } // sent by another conversation (send_to_project): with the user's OK, or at once in hand-off mode (auto)
   limited?: boolean // this reply was stopped by the usage limit
+  waitClaude?: string | null // Hand off, both limited: Claude resumes it after this reset time
   suggestion?: string // the follow-up prompt Claude predicts next (Tab in an empty message box fills it in)
   overflowed?: string // id of the Codex message that took this one over
   switched?: { from: string; until: string } // original provider was at its limit until `until`
