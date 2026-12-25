@@ -338,14 +338,22 @@ export class Desk {
     return until && Date.parse(until) > Date.now() ? until : null
   }
 
-  // Never bounce a takeover back or turn a read-only action into a normal chat.
+  // How many automatic switches a message has been through (a takeover or a rerouted message is one).
+  hops(r) { return r.hops || (r.kind === "overflow" || r.switched ? 1 : 0) }
+
+  // Never turn a read-only action into a normal chat. A takeover (or rerouted message) is handed back only once, only in
+  // Hand off, and only to a provider whose saved limit had a known reset time that has passed (the user, 2026-12-24:
+  // Codex's takeover at its limit goes back to Claude once Claude's limit has reset), so the two can't loop.
   fallback(r) {
-    if (r.kind || r.readOnly || r.switched) return null
+    const again = r.kind === "overflow" || !!r.switched
+    if (again && !(r.style === "handoff" && this.hops(r) < 2)) return null
+    if ((r.kind && r.kind !== "overflow") || r.readOnly) return null
     const wb = this.store.state.meta[r.thread]?.workbench
     const reverse = this.providerOf(r) === "openai"
     if ((wb || r.profile) && !r.chat && (reverse || !this.workbenchCodex(r))) return null
     const provider = reverse ? "claude" : "openai"
     if (this.limitUntil(provider)) return null
+    if (again && this.store.state[provider === "openai" ? "codexLimit" : "claudeLimit"]?.until === null) return null
     const preferred = this.config.defaultModel
     const model = reverse ? (this.models[preferred]?.provider === "claude" ? preferred : "sonnet") : this.config.codexModel
     return model ? { model, provider } : null
@@ -508,7 +516,7 @@ export class Desk {
     const nid = randomBytes(6).toString("hex")
     // Persist the new run and the runner's pointer to it in the same store write.
     const takeover = { id: nid, thread: r.thread, text, shown: `${auto ? dest + " took over automatically" : "Continue with " + dest} (${source} hit its usage limit):\n${short(r.text, 1500)}`, kind: "overflow",
-      ...(auto ? { auto: true } : {}), ...(r.sentFrom ? { sentFrom: r.sentFrom } : {}), ...(workbench ? { profile: r.profile } : {}),
+      ...(auto ? { auto: true } : {}), hops: this.hops(r) + 1, ...(r.sentFrom ? { sentFrom: r.sentFrom } : {}), ...(workbench ? { profile: r.profile } : {}),
       images: [...(r.images || []), ...(r.steers || []).flatMap((s) => s.images || [])],
       ...target, at: now(), status: "queued", ...(r.style === "handoff" ? { style: "handoff" } : {}), ...(r.chat ? { chat: true } : {}), ...(r.project ? { project: r.project } : {}) }
     r.overflowed = nid
