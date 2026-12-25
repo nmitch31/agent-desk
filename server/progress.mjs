@@ -106,6 +106,7 @@ export class Progress {
     this.localOut = "" // a built-in command's own output (/compact, /context...), which has no model reply
     this.commands = null // the slash commands this run offers (its init event)
     this.suggestion = "" // the predicted next prompt Claude sent after its last turn (--prompt-suggestions)
+    this.tasks = new Map() // task_id -> { what, at }: background jobs still running
   }
 
   feed(line) {
@@ -126,6 +127,11 @@ export class Progress {
       this.modelId = event.model || this.modelId
       if (Array.isArray(event.slash_commands)) this.commands = event.slash_commands.map(String)
     }
+    // Background jobs Claude Code is running for this session (Bash with run_in_background, etc.): started minus ended.
+    if (kind === "system" && event.subtype === "task_started" && event.task_id) {
+      this.tasks.set(event.task_id, { what: clip(String(event.description || "background job"), 300), at: event.written_at || null })
+    }
+    if (kind === "system" && event.subtype === "task_notification" && event.task_id) this.tasks.delete(event.task_id)
     if (kind === "system" && event.subtype === "compact_boundary") this.steps.push({ say: "(The conversation was compacted: earlier turns are now a summary.)" })
     if (kind === "assistant") {
       const message = event.message || {}
@@ -312,6 +318,7 @@ export class Progress {
       draft: this.result && this.resultAfterEcho ? "" : this.draft.slice(-DRAFT_KEEP),
       echoes: this.echoes,
       answered: this.resultAfterEcho,
+      background: [...this.tasks.values()],
       localOut: this.localOut,
       commands: this.commands,
       suggestion: this.suggestion,

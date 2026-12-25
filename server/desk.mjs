@@ -20,6 +20,9 @@ const KILL_GRACE_MS = 5000
 const TITLE_PROMPT = "Write a title of 3 to 7 words for the request below, as a to-do list would name it. Reply with the title only: no quotes, no punctuation at the end."
 
 const HANDOVER_KEEP = 24000 // characters of earlier messages handed to a model that has not seen them
+// The user, 2026-12-25: a background process that never ends (a preview server, a watcher) keeps the reply open
+// forever. Default to a time limit; the user may say otherwise for a task they want kept running.
+const BACKGROUND_NOTE = "Background processes: anything you start in the background that does not end by itself (a preview or dev server, a file watcher, a log tail) must get a time limit (for example `timeout 2h <command>`) or be stopped before your reply ends, unless the user explicitly asked for it to keep running. Jobs that end by themselves (renders, builds, tests, downloads) may run to completion."
 const RESUME_GRACE_MS = 60000 // wait this long past Claude's reset time before resuming a paused Hand off reply
 const IMPROVE_KEEP = 16000 // characters of the conversation's latest turns given to the prompt drafter
 
@@ -688,6 +691,17 @@ export class Desk {
     return { ok: true, message: "Stopping." }
   }
 
+  // The reply is written but Claude Code still waits on background jobs (servers, renders): stop the process and its
+  // jobs. Not a Stop of the reply: it settles as it ended (done, or limited -> the usual takeover).
+  stopBackground(id) {
+    const r = this.store.find(id)
+    const job = this.jobs.get(id)
+    if (!r || r.status !== "running" || !job || job.open !== false) return { ok: false, message: "That reply is not waiting on background jobs." }
+    if (!readProgress(this.store.runFile(id), 1).answered) return { ok: false, message: "The reply is still being written. Use Stop instead." }
+    this.stopJob(id, job)
+    return { ok: true, message: "Stopping the background jobs." }
+  }
+
   stopJob(id, job) {
     if (job.killTimer) return
     job.open = false
@@ -828,7 +842,7 @@ export class Desk {
 
   // The desk's rules, plus which project this conversation is for and what to read before changing anything.
   systemPrompt(r) {
-    const base = r.style === "handoff" ? this.config.handoffPrompt : this.config.systemPrompt
+    const base = `${r.style === "handoff" ? this.config.handoffPrompt : this.config.systemPrompt}\n${BACKGROUND_NOTE}`
     const p = this.project(r.project)
     if (!p) return base + "\n\n" + calendarNote()
     const lines = [calendarNote(), `This conversation is for the project "${p.name}" in ${p.path}. Work only on this project: do not change, stage, commit or mention another project's files.`]
@@ -1142,6 +1156,7 @@ export class Desk {
       // A CLI too old to echo messages (echoes stays 0) is closed at its first result, as before.
       if (p.answered && (p.echoes === 0 || p.echoes >= job.sent)) {
         job.open = false
+        job.answeredAt = now()
         clearInterval(job.watch)
         try { child.stdin.end() } catch { /* already closed */ }
       }
@@ -1633,6 +1648,9 @@ export class Desk {
         row.contextTokens = p.usage.contextTokens || undefined
         const asking = this.asksOf(r.id)
         if (asking.length) row.asking = asking
+        // Reply written, Claude Code still alive for its background jobs: say which, and since when.
+        const job = this.jobs.get(r.id)
+        if (job?.open === false && p.answered && p.background?.length) row.background = { since: job.answeredAt || null, jobs: p.background.slice(0, 10), count: p.background.length }
       }
       if (row.result && row.result.length > LIST_CUT) row.result = row.result.slice(0, LIST_CUT)
       if (s.needsDone[r.id]) row.needs = undefined

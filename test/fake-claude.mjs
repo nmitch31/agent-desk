@@ -83,8 +83,13 @@ function run(prompt) {
   // answers again (hits the limit again with "overlimit"), and only then does the CLI exit.
   if (cue(prompt).includes("bgjob")) {
     holding = true
+    out({ type: "system", subtype: "task_started", task_id: "bg1", description: "npx serve dist -p 5173", task_type: "local_bash", is_backgrounded: true })
     finish(prompt, prompt.trim())
-    return setTimeout(() => { finish(prompt, `${prompt.trim()} (after the job)`); process.exit(0) }, 1500)
+    return setTimeout(() => {
+      out({ type: "system", subtype: "task_notification", task_id: "bg1", status: "completed" })
+      finish(prompt, `${prompt.trim()} (after the job)`)
+      process.exit(0)
+    }, cue(prompt).includes("longjob") ? 20000 : 1500)
   }
   finish(prompt, prompt.trim())
 }

@@ -4,7 +4,7 @@ import { Clock, Forward, MessagesSquare, RefreshCcw, Square, X } from "lucide-re
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { askReview, cancelResume, openPermission, overflowReply, startHandover, stopRequest } from "@/shared/actions"
+import { askReview, cancelResume, openPermission, overflowReply, stopBackground, startHandover, stopRequest } from "@/shared/actions"
 import { ago, duration, fmtTok, local, type Detail, type Request, type Thread } from "@/shared/desk"
 import { queuedWhy, shortTool, stepText } from "./lib"
 import { AskCards } from "./Ask"
@@ -214,7 +214,29 @@ function Live({ r, d, now, timeoutSeconds, bar }: { r: Request; d?: Detail; now:
       {steps.length > 0 && <Transcript steps={steps} from={d?.stepFrom || 0} live />}
       {draft && <div aria-live="off"><Markdown text={draft} draft /></div>}
       {bar && <LiveBar r={r} d={d} now={now} timeoutSeconds={timeoutSeconds} />}
+      {r.background && <BackgroundJobs r={r} now={now} />}
       {r.asking?.length ? <AskCards asks={r.asking} /> : null}
+    </div>
+  )
+}
+
+// The reply is written, but Claude Code is still alive for background jobs it started (renders, servers). They may
+// wake it again when they end; Stop background jobs ends them and settles the reply as it is.
+function BackgroundJobs({ r, now }: { r: Request; now: number }) {
+  const [sent, setSent] = useState(false)
+  const bg = r.background!
+  return (
+    <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 text-sm">
+      <p className="font-medium text-amber-800 dark:text-amber-300">
+        Waiting on {bg.count} background job{bg.count === 1 ? "" : "s"}{bg.since ? ` since ${ago(bg.since, now).replace("just now", "under a minute ago")}` : ""}
+      </p>
+      <p className="mt-0.5 text-xs text-muted-foreground">The reply is written. Claude may carry on when a job ends.</p>
+      <ul className="mt-1.5 flex flex-col gap-1 text-xs">
+        {bg.jobs.map((j, i) => <li key={i} className="truncate font-mono" title={j.what}>{j.what}</li>)}
+        {bg.count > bg.jobs.length && <li className="text-muted-foreground">and {bg.count - bg.jobs.length} more</li>}
+      </ul>
+      <Button type="button" size="xs" variant="outline" disabled={sent} className="mt-2 rounded-full"
+        onClick={() => { setSent(true); void stopBackground(r.id) }}>{sent ? "Stopping…" : "Stop background jobs"}</Button>
     </div>
   )
 }

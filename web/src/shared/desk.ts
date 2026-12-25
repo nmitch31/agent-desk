@@ -48,6 +48,7 @@ export interface Request {
   steers?: { text: string; at: string; images?: Picture[] }[] // messages sent into the run while it worked
   images?: Picture[] // pictures sent with the message
   asking?: Ask[] // questions or permission prompts the running reply is waiting on
+  background?: { since: string | null; count: number; jobs: { what: string; at: string | null }[] } // reply written, background jobs still running
   project?: string // id of the project the conversation belongs to
   style?: "handoff" // sent in hand-off mode (no "style": with me)
   // a Codex second opinion, Codex taking over after Claude's usage limit, or a handover (asked for in the old
@@ -290,8 +291,8 @@ export function inlineMarkdownHtml(text: string): string {
 function sameJson(a: unknown, b: unknown) { return a === b || JSON.stringify(a) === JSON.stringify(b) }
 
 // Missing fields clear earlier values, e.g. a permission card just answered.
-function liveFields({ lastStep, modelLabel, contextTokens, asking, timeoutSeconds }: Request) {
-  return { lastStep, modelLabel, contextTokens, asking, timeoutSeconds }
+function liveFields({ lastStep, modelLabel, contextTokens, asking, timeoutSeconds, background }: Request) {
+  return { lastStep, modelLabel, contextTokens, asking, timeoutSeconds, background }
 }
 
 function shareRequests(prev: State | null, next: State): State {

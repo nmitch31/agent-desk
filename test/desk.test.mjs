@@ -473,11 +473,10 @@ describe("desk end to end with a fake claude", () => {
     await post("/api/autocodex", { on: true })
     const a = await (await post("/api/send", { text: "overlimit bgjob render", model: "sonnet", style: "handoff" })).json()
     // The first limit result arrives while the job still runs: nothing is stopped and nothing takes over yet.
-    await until((s) => find(s, a.id)?.status === "running")
-    await new Promise((resolve) => setTimeout(resolve, 700))
-    let s = await state()
+    let s = await until((s) => !!find(s, a.id)?.background)
     assert.equal(find(s, a.id).status, "running")
     assert.equal(s.requests.filter((r) => r.thread === a.thread).length, 1)
+    assert.deepEqual([find(s, a.id).background?.count, find(s, a.id).background?.jobs[0].what], [1, "npx serve dist -p 5173"])
     s = await until((s) => find(s, find(s, a.id)?.overflowed)?.status === "done", 30000)
     assert.deepEqual([find(s, a.id).status, find(s, a.id).limited], ["failed", true])
     assert.match(find(s, a.id).result || "", /limit[\s\S]*---[\s\S]*limit/) // both answers: before and after the job
@@ -488,6 +487,22 @@ describe("desk end to end with a fake claude", () => {
     s = await until((s) => find(s, e.id)?.status === "done")
     assert.equal(s.claudeLimit, null)
     await post("/api/autocodex", { on: true })
+  })
+
+  it("stops background jobs after the reply is written and keeps the reply as done", async () => {
+    const find = (s, id) => s.requests.find((r) => r.id === id)
+    const a = await (await post("/api/send", { text: "bgjob longjob preview server", model: "sonnet" })).json()
+    let s = await until((s) => !!find(s, a.id)?.background)
+    assert.ok(find(s, a.id).background.since)
+    assert.match(desk.systemPrompt(desk.store.find(a.id)), /must get a time limit[\s\S]*unless the user explicitly asked/)
+    const early = await (await post("/api/send", { text: "slowly working", model: "sonnet" })).json()
+    await until((s) => find(s, early.id)?.status === "running")
+    assert.equal((await (await post("/api/stop-background", { id: early.id })).json()).ok, false) // still writing
+    assert.equal((await (await post("/api/stop-background", { id: a.id })).json()).ok, true)
+    s = await until((s) => find(s, a.id)?.status !== "running")
+    assert.deepEqual([find(s, a.id).status, find(s, a.id).stopRequested], ["done", undefined])
+    assert.match(find(s, a.id).result, /bgjob longjob preview server/)
+    await until((s) => find(s, early.id)?.status === "done")
   })
 
   it("keeps Claude's suggested follow-up on its reply (the terminal's Tab suggestion)", async () => {

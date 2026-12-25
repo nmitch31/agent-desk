@@ -129,6 +129,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/project-draft": (b) => desk.projectDraft(b),
     "/api/send": (b) => desk.send(b),
     "/api/stop": (b) => desk.stop(String(b.id || "")),
+    "/api/stop-background": (b) => desk.stopBackground(String(b.id || "")),
     "/api/review": (b) => desk.review(b),
     "/api/overflow": (b) => desk.overflow({ id: b.id }),
     "/api/handover": (b) => desk.handover(b),
