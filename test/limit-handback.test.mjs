@@ -72,6 +72,15 @@ test("a paused Hand off reply waits for Claude's reset, then Claude resumes it o
   desk.resumeAfterReset()
   assert.equal(later.waitClaude, null)
   assert.equal(took.length, 1)
+  // Do not resume: the wait is cleared without a message, and nothing resumes.
+  desk.onChange = () => {}
+  const stay = { ...paused, id: "e", thread: "v", waitClaude: ahead }
+  rows.push(stay)
+  assert.equal(desk.cancelResume("e").ok, true)
+  assert.equal(stay.waitClaude, null)
+  assert.equal(desk.cancelResume("e").ok, false)
+  desk.resumeAfterReset()
+  assert.equal(took.length, 1)
   // Auto switch off: nothing resumes.
   const off = { ...paused, id: "d", thread: "u", waitClaude: ahead }
   rows.push(off)

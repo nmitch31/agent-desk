@@ -503,6 +503,15 @@ export class Desk {
     if (until && Date.parse(until) > Date.now()) this.store.update(r.id, { waitClaude: until })
   }
 
+  // Do not resume: the paused reply stays paused (the user, 2026-12-25), no message needed.
+  cancelResume(id) {
+    const r = this.store.find(id)
+    if (!r?.waitClaude) return { ok: false, message: "That reply is not waiting to resume." }
+    this.store.update(id, { waitClaude: null })
+    this.onChange()
+    return { ok: true, message: "It stays paused. Send a message when you want it to carry on." }
+  }
+
   // Runs every minute. Due once Claude's saved limit has passed (plus a minute), or was cleared (Try again now, or a
   // Claude reply that worked). Dropped when the conversation has moved on or was archived.
   resumeAfterReset() {

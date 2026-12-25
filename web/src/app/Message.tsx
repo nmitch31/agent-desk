@@ -4,7 +4,7 @@ import { Clock, Forward, MessagesSquare, RefreshCcw, Square, X } from "lucide-re
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { askReview, openPermission, overflowReply, startHandover, stopRequest } from "@/shared/actions"
+import { askReview, cancelResume, openPermission, overflowReply, startHandover, stopRequest } from "@/shared/actions"
 import { ago, duration, fmtTok, local, type Detail, type Request, type Thread } from "@/shared/desk"
 import { queuedWhy, shortTool, stepText } from "./lib"
 import { AskCards } from "./Ask"
@@ -176,12 +176,16 @@ function ReplyActions({ t, r, codex }: { t: Thread; r: Request; codex: string | 
   const handover = r.status === "done" && r.kind !== "handover" && !t.workbench && !t.handoverTo && !t.active
   // Both providers at their limits in Hand off: the desk hands this reply to Claude after its reset time.
   const waiting = r.waitClaude && r.status === "failed" && !r.overflowed
-    ? <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">Paused at the usage limit. Claude picks this up again by itself after its limit resets ({new Date(r.waitClaude).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}), unless you send something first.</p>
+    ? <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-amber-700 dark:text-amber-400">
+        <span>Paused at the usage limit. Claude picks this up again by itself after its limit resets ({new Date(r.waitClaude).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}), unless you send something first.</span>
+        <Button type="button" size="xs" variant="outline" disabled={sent === "noresume"} className="rounded-full"
+          onClick={() => { setSent("noresume"); void cancelResume(r.id) }}>Do not resume</Button>
+      </div>
     : null
   if (!review && !takeover && !handover) return waiting
   const row = (key: string, icon: ReactNode, label: string, act: () => void, note: string) => (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <Button type="button" size="xs" variant="outline" disabled={!!sent} className="gap-1 rounded-full" onClick={() => { setSent(key); act() }}>
+      <Button type="button" size="xs" variant="outline" disabled={!!sent && sent !== "noresume"} className="gap-1 rounded-full" onClick={() => { setSent(key); act() }}>
         {icon} {label}
       </Button>
       <span className="text-xs text-muted-foreground">{note}</span>

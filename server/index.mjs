@@ -135,6 +135,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/wb-item": (b) => desk.setItem({ month: b.month, item: b.item, improve: b.improve, ...(b.style !== undefined ? { style: String(b.style) } : {}), ...(b.model !== undefined ? { model: String(b.model) } : {}) }),
     "/api/autocodex": (b) => desk.setAutoCodex(b.on !== false),
     "/api/clear-limit": (b) => desk.clearLimit(b.provider),
+    "/api/cancel-resume": (b) => desk.cancelResume(String(b.id || "")),
     "/api/answer": (b) => desk.answer(b),
     "/api/upload": (b) => desk.uploadOnly(b),
     "/api/title": (b) => desk.setTitle(String(b.thread || ""), b.title),

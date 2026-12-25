@@ -66,6 +66,7 @@ export const openPermission = (rule = "") => window.dispatchEvent(new CustomEven
 export const askReview = (thread: string) => act("/api/review", { thread })
 export const overflowReply = (id: string) => act("/api/overflow", { id })
 export const saveAutoCodex = (on: boolean) => act("/api/autocodex", { on })
-export const clearLimit = (provider: "claude" | "openai") => act("/api/clear-limit", { provider })
+export const cancelResume = (id: string) => act("/api/cancel-resume", { id })
+export const clearLimit =(provider: "claude" | "openai") => act("/api/clear-limit", { provider })
 export const startHandover = (thread: string) => act("/api/handover", { thread })
 export const stopRequest = (id: string) => act("/api/stop", { id })
