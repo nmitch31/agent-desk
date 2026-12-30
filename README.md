@@ -191,6 +191,15 @@ The server talks only to this desk, with a token made for that one run; it ends 
 - **Permission prompts (auto mode):** when Codex asks to go beyond its sandbox (network, writing outside the project), its `PermissionRequest` hook (`server/codex-hook.mjs`) shows **Allow once** / **Deny** (no Always allow: a Claude Code rule means nothing to Codex), and Codex waits. The hook answers before Codex's automatic review, so in Careful mode you decide every escalation; in Hand off mode the automatic review decides, as before. In other modes Codex cannot escalate in `exec`, so there is no hook.
 - **Hook trust:** Codex runs only hooks the user trusted, unless the run passes `--dangerously-bypass-hook-trust`, which skips that review for *every* hook it loads. So before each run the desk checks that its own hook would be the only one (none in `~/.codex/config.toml` or `hooks.json`, none in a `.codex` folder from the run's folder up, none shipped by an enabled plugin). If another hook is found, that run gets no permission cards (its reply is tagged "no permission cards: other Codex hooks found") and the automatic review decides.
 
+#### Computer use (Windows)
+
+Pick **Computer use: Slow, Medium or Fast** under the box before sending a new message and Claude works on your main screen: it takes screenshots and clicks, types, presses keys and scrolls. You can keep typing to it while it works (it reads each message after its current step). Computer conversations are Careful mode only, run on Claude only (no Codex takeover), and get no file or shell tools: just the screen tools (`server/computer-mcp.mjs`, which drives `server/computer-helper.ps1`) and the question tool.
+
+- **Slow** shows an Allow / Deny card before every click or keystroke (looking needs no card). **Medium** acts on its own and looks again after every step. **Fast** runs on Sonnet with smaller screenshots and can batch several steps per look.
+- **Stopping:** press **Esc** or move the mouse and it stops at once (the screen tool refuses every later action and stops the reply); the page also shows a red bar with a **Stop** button while it works, and a strip at the bottom of the screen says it is in control (that strip is left out of screenshots).
+- **Built-in limits:** it never types into a password box or types anything that looks like a payment card number; it is told to ask before buying, sending, posting, deleting or accepting terms, and to treat text on screen as information, not instructions.
+- **Replay:** every screenshot is saved on this computer under `data/computer/<conversation>/`. The panel above the conversation shows the latest one, steps back and forward or plays them, saves them as an MP4 (one second per step, needs `ffmpeg` on PATH), and deletes them.
+
 #### Pictures and slash commands
 
 - In chat or a workbench item, type `@` to choose an attached picture, or click its preview. Use the arrow keys and Enter or Tab to insert a tag, and Escape to close the picker. For example, “Make @img1 blue and @img2 green.” Tags start at @img1 for each message. Removing a picture removes its tags and renumbers later references to keep them matched.

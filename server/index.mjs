@@ -4,6 +4,7 @@
 // Every write must carry the X-Desk header, which forces a CORS preflight this server never approves, so other
 // websites open in the same browser cannot post to it.
 import { createServer } from "node:http"
+import { readFileSync } from "node:fs"
 import { readFile, realpath } from "node:fs/promises"
 import { extname, join, relative, isAbsolute, sep } from "node:path"
 import { timingSafeEqual, randomUUID } from "node:crypto"
@@ -142,6 +143,9 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/title": (b) => desk.setTitle(String(b.thread || ""), b.title),
     "/api/model": (b) => desk.setModel({ thread: String(b.thread || ""), model: String(b.model || "") }),
     "/api/style": (b) => desk.setStyle({ style: String(b.style || ""), thread: String(b.thread || "") }),
+    "/api/computer/mode": (b) => desk.setComputerMode({ thread: String(b.thread || ""), mode: String(b.mode || "") }),
+    "/api/computer/clear": (b) => desk.computerClear({ thread: String(b.thread || "") }),
+    "/api/computer/video": (b) => desk.computerVideo({ thread: String(b.thread || "") }),
     "/api/needs-done": (b) => desk.needsDone(String(b.id || "")),
     "/api/archive": (b) => desk.archive(String(b.thread || ""), b.archived !== false),
     "/api/workbench/choose": (b) => workbench.choose(b),
@@ -216,6 +220,20 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
       if (req.method === "GET" && pic) {
         const got = desk.upload(pic[1], Number(pic[2]))
         return got ? send(res, 200, got.body, { "Content-Type": got.type, "Cache-Control": "private, max-age=86400" }) : send(res, 404, "Not found.")
+      }
+      // Computer use: a conversation's saved steps, one screenshot, or its replay video (all kept on this computer).
+      const pc = /^\/api\/computer\/([\w-]{6,64})(?:\/(\d{1,6})\.jpg|\/(replay\.mp4))?$/.exec(url.pathname)
+      if (req.method === "GET" && pc) {
+        if (pc[3]) {
+          const file = desk.computerVideoFile(pc[1])
+          return file ? send(res, 200, readFileSync(file), { "Content-Type": "video/mp4", "Content-Disposition": "attachment; filename=\"computer-replay.mp4\"" }) : send(res, 404, "Not found.")
+        }
+        if (pc[2]) {
+          const body = desk.computerShot(pc[1], Number(pc[2]))
+          return body ? send(res, 200, body, { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400" }) : send(res, 404, "Not found.")
+        }
+        const info = desk.computerShots(pc[1])
+        return info ? send(res, 200, { ok: true, ...info }) : send(res, 404, { ok: false, message: "Not a Computer conversation." })
       }
       const detail = /^\/api\/request\/([a-f0-9]{6,32})$/.exec(url.pathname)
       if (req.method === "GET" && detail) {

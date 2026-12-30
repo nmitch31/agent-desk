@@ -4,7 +4,7 @@ import { Sparkles, Volume2, VolumeX } from "lucide-react"
 
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
-import { filterThreads, isActive, useDesk, type Filter, type State, type Thread } from "@/shared/desk"
+import { filterThreads, isActive, useDesk, type ComputerMode, type Filter, type State, type Thread } from "@/shared/desk"
 import { flash as showFlash, openFile, saveModel, saveTitle, sendMessage } from "@/shared/actions"
 import type { Pic } from "./app/attach"
 import { endOf, startOf } from "./app/lib"
@@ -67,6 +67,7 @@ export default function App() {
   // A new conversation's mode: Careful unless Hand off is picked for it (each conversation keeps its own).
   const [newImprove, setNewImprove] = useState(false)
   const [newStyle, setNewStyle] = useState<"careful" | "handoff">("careful")
+  const [newComputer, setNewComputer] = useState<ComputerMode | "">("")
   const [listOpen, setListOpen] = usePanel("list")
   const [pane, setPane] = useState<"list" | "convo">(() => (location.hash.slice(1) ? "convo" : "list"))
   // While the workbench is open, its items' conversations are listed under it, not among the others.
@@ -236,18 +237,18 @@ export default function App() {
     }
     setSending(true)
     try {
-      const res = await sendMessage(body, t && !t.workbench ? "" : model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })), newStyle, newImprove, interrupt)
+      const res = await sendMessage(body, t && !t.workbench ? "" : model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })), newStyle, newImprove, interrupt, t ? "" : newComputer)
       if (!res?.ok) return
       done()
       for (const p of pics) URL.revokeObjectURL(p.url)
       setPics([])
-      if (res.thread) { if (!t) { setModelPick(null); setNewImprove(false) } setCurrent(res.thread); setPane("convo"); history.replaceState(null, "", `${location.pathname}#${res.thread}`) }
+      if (res.thread) { if (!t) { setModelPick(null); setNewImprove(false); setNewComputer("") } setCurrent(res.thread); setPane("convo"); history.replaceState(null, "", `${location.pathname}#${res.thread}`) }
       showFlash("Sent. It starts within a second.")
       return true
     } finally { setSending(false) }
   }
   const composer = (
-    <Composer key={current || "new"} newImprove={newImprove} setNewImprove={setNewImprove} t={t} state={state} text={text} setText={setText} model={model} setModel={pickModel} project={project} setProject={setNewProject} newStyle={newStyle} setNewStyle={setNewStyle}
+    <Composer key={current || "new"} newImprove={newImprove} setNewImprove={setNewImprove} t={t} state={state} text={text} setText={setText} model={model} setModel={pickModel} project={project} setProject={setNewProject} newStyle={newStyle} setNewStyle={setNewStyle} newComputer={newComputer} setNewComputer={setNewComputer}
       flash={flash} boxRef={box} onSend={async (body, interrupt) => !!await send(body, body !== undefined, interrupt)} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
       onCreate={async (prompt) => {
         setSending(true)
@@ -262,7 +263,7 @@ export default function App() {
       }}
       onStart={() => void send(startOf(state, project))} onEnd={() => t && void send(endOf(state, t.project))} />
   )
-  const startNew = () => { select(null); setModelPick(null); setNewStyle("careful"); setNewImprove(false); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
+  const startNew = () => { select(null); setModelPick(null); setNewStyle("careful"); setNewComputer(""); setNewImprove(false); setPane("convo"); setTimeout(() => box.current?.focus(), 0) }
 
   return (
     <TooltipProvider delay={300}>

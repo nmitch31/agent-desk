@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils"
 import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } from "./attach"
 import { endOf, lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
 import { PermissionPanel } from "./Permission"
+import { ComputerModes } from "./Computer"
+import type { ComputerMode } from "@/shared/desk"
 import Select10 from "./ui/select-10"
 import { useImageMentions } from "./ImageMentions"
 import Textarea14 from "./ui/textarea-14"
@@ -74,7 +76,7 @@ export function AutoCodexSwitch({ state }: { state: State }) {
   )
 }
 
-export function Composer({ newImprove, setNewImprove, t, state, text, setText, model, setModel, project, setProject, newStyle, setNewStyle, flash, boxRef, onSend, sending, onArchived, pics, setPics, onCreate, onStart, onEnd }: {
+export function Composer({ newImprove, setNewImprove, t, state, text, setText, model, setModel, project, setProject, newStyle, setNewStyle, newComputer, setNewComputer, flash, boxRef, onSend, sending, onArchived, pics, setPics, onCreate, onStart, onEnd }: {
   t: Thread | null
   state: State
   text: string
@@ -85,6 +87,8 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
   setProject: (v: string) => void
   newStyle: "careful" | "handoff" // the mode a new conversation starts in
   setNewStyle: (v: "careful" | "handoff") => void
+  newComputer: ComputerMode | "" // a new conversation as computer use, in this mode
+  setNewComputer: (v: ComputerMode | "") => void
   flash: string | null
   boxRef: RefObject<HTMLTextAreaElement | null>
   newImprove: boolean
@@ -162,7 +166,7 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <label htmlFor="desk-text" className={steer ? "font-medium text-sky-700 dark:text-sky-300" : "text-muted-foreground"}>
-          {steer ? "Add to the working reply: it reads this after its current step" : t ? "Follow up in this conversation" : "New conversation"}
+          {steer ? "Add to the working reply: it reads this after its current step" : t ? "Follow up in this conversation" : newComputer ? "New computer use conversation" : "New conversation"}
         </label>
         {t?.project && <span className="rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-violet-800 dark:text-violet-200">{projectName(state.projects, t.project) || t.project}</span>}
         {modelNote && <span className="text-amber-700 dark:text-amber-400">{modelNote}</span>}
@@ -249,7 +253,9 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
             <Flag className="size-3.5" /> End session
           </Button>
         )}
-        {!t?.workbench && <ModeSwitch t={t} newStyle={newStyle} setNewStyle={setNewStyle} />}
+        {!t?.workbench && !t?.computer && !(newComputer && !t) && <ModeSwitch t={t} newStyle={newStyle} setNewStyle={setNewStyle} />}
+        {!t && <ComputerModes off mode={newComputer} pick={setNewComputer} />}
+        {(t?.computer || (!t && newComputer)) && <span className="text-xs text-muted-foreground">Careful mode only</span>}
         <AutoCodexSwitch state={state} />
         {prompt.toggle}
         {prompt.review((body) => onSend(body, interruptNext.current), steer ? "Send now" : interruptNext.current ? "Stop and send now" : "Send")}

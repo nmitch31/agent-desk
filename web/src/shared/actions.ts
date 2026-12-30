@@ -1,7 +1,7 @@
 // Every write the page makes. The X-Desk header forces a CORS preflight the server never approves, so other
 // websites cannot post to it.
 
-import type { Picture } from "./desk"
+import type { ComputerMode, Picture } from "./desk"
 
 export interface Result { ok: boolean; message?: string; thread?: string; id?: string }
 
@@ -34,8 +34,12 @@ export const draftProject = (summary: string, opts: { raw?: boolean; draft?: str
 
 export interface Attachment { name: string; type: string; data: string } // data: base64, no "data:" prefix
 // interrupt: Stop and send now (stop the conversation's working reply and send this next).
-export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = [], style: "careful" | "handoff" = "careful", improve = false, interrupt = false) =>
-  act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(thread ? {} : { style, improve }), ...(images.length ? { images } : {}), ...(interrupt && thread ? { interrupt } : {}) })
+// computer: a new Computer conversation in that mode ("" = a normal one).
+export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = [], style: "careful" | "handoff" = "careful", improve = false, interrupt = false, computer: ComputerMode | "" = "") =>
+  act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(thread ? {} : { style, improve, ...(computer ? { computer } : {}) }), ...(images.length ? { images } : {}), ...(interrupt && thread ? { interrupt } : {}) })
+export const saveComputerMode = (thread: string, mode: ComputerMode) => act("/api/computer/mode", { thread, mode })
+export const clearComputer = (thread: string) => act("/api/computer/clear", { thread })
+export const makeComputerVideo = (thread: string) => act("/api/computer/video", { thread })
 // Pictures saved on the desk first, for a turn another program starts (the workbench's Discuss and Adjust).
 export async function uploadImages(images: Attachment[]): Promise<Picture[] | null> {
   const res = await act("/api/upload", { images })

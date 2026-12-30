@@ -137,7 +137,7 @@ export interface State {
   codex: string | null // the Codex model for second opinions and taking over (null: Codex is not set up)
   projects: Project[]
   endText: string // End session's standard closer, for a conversation without a project
-  meta: Record<string, { improve?: boolean; workbench?: { month: string; item: string }; handoverFrom?: string; handoverTo?: string; style?: "careful" | "handoff" }> // per conversation
+  meta: Record<string, { improve?: boolean; workbench?: { month: string; item: string }; handoverFrom?: string; handoverTo?: string; style?: "careful" | "handoff"; computer?: { mode: ComputerMode } }> // per conversation
   workbench: { online: boolean; month?: string; label?: string; project?: string }
 }
 
@@ -161,7 +161,11 @@ export interface Thread {
   style: "careful" | "handoff" // this conversation's mode (its next messages are sent in it)
   handoverFrom: string // the conversation this one was started from with a handover ("" if none)
   handoverTo: string // the conversation this one was handed over to ("" if none)
+  computer: ComputerMode | "" // a Computer conversation (it sees and drives the screen) and its mode
 }
+
+// Computer use (the user, 2026-12-30): Slow asks before each action, Medium acts and looks after each, Fast batches.
+export type ComputerMode = "slow" | "medium" | "fast"
 
 const ACTIVE = new Set<Status>(["queued", "running"])
 export const isActive = (r: Request) => ACTIVE.has(r.status)
@@ -210,6 +214,7 @@ export function group(state: ConversationData): Thread[] {
       style: (state.styles?.[id] === "handoff" ? "handoff" : "careful") as Thread["style"],
       handoverFrom: state.meta?.[id]?.handoverFrom || "",
       handoverTo: state.meta?.[id]?.handoverTo || "",
+      computer: (state.meta?.[id]?.computer?.mode || "") as Thread["computer"],
     }
   }).sort((a, b) => String(b.when).localeCompare(String(a.when)))
 }
@@ -306,7 +311,7 @@ function shareThreads(prev: Thread[], next: Thread[]): Thread[] {
   return next.map((t) => {
     const o = old.get(t.id)
     if (!o || o.title !== t.title || o.archived !== t.archived || o.style !== t.style || o.workbench !== t.workbench ||
-      o.handoverFrom !== t.handoverFrom || o.handoverTo !== t.handoverTo ||
+      o.handoverFrom !== t.handoverFrom || o.handoverTo !== t.handoverTo || o.computer !== t.computer ||
       o.items.length !== t.items.length || o.items.some((r, i) => r !== t.items[i])) return t
     return o
   })
