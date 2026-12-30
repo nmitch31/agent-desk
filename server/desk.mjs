@@ -5,6 +5,7 @@
 import { execFileSync, spawn } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, fstatSync, readSync, writeFileSync } from "node:fs"
+import { homedir, userInfo } from "node:os"
 import { join } from "node:path"
 
 import { calendarNote, capture, localDay } from "./calendar.mjs"
@@ -205,6 +206,19 @@ export function codexPushAllowed(command, project, current = () => "") {
   }
   if (!branch) branch = current()
   return !!branch && branches.includes(branch)
+}
+
+// The other Codex escalation allowed without a card (the user's standing yes, 2026-12-30): making the user the owner of
+// a project folder Codex created in its sandbox, so git (run as the user for pushes) accepts it. Exactly
+// `icacls "<Projects>\<folder>" /setowner <user> /T /C /Q` for one existing folder directly inside Projects.
+export function codexOwnerFixAllowed(command, projectsRoot, user) {
+  const cmd = String(command || "").trim()
+  const m = /^icacls "?([A-Za-z]:\\[^"*?<>|;&$`\r\n]+?)"? \/setowner (\S+) \/T \/C \/Q$/i.exec(cmd)
+  if (!m || m[2].toLowerCase() !== String(user).toLowerCase()) return false
+  const root = String(projectsRoot).replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase()
+  const path = m[1].replace(/\\+$/, "")
+  const name = path.slice(root.length + 1)
+  return path.toLowerCase().startsWith(root + "\\") && /^[A-Za-z0-9][\w.-]*$/.test(name) && !name.includes("..") && existsSync(path)
 }
 
 // A structured answer as readable Markdown: its summary, then each item (id, title, decision, what, why, the commit),
@@ -1556,7 +1570,8 @@ export class Desk {
     this.asks.set(id, a)
     // Codex pushing a branch its project lets it push without asking: allowed at once (the full command, not the
     // shortened one shown on cards).
-    if (kind === "permission" && this.providerOf(run) === "openai" && clean.tool === "Bash" && this.codexPushOk(run, payload?.input?.command)) {
+    if (kind === "permission" && this.providerOf(run) === "openai" && clean.tool === "Bash" && (this.codexPushOk(run, payload?.input?.command) ||
+      codexOwnerFixAllowed(payload?.input?.command, join(homedir(), "Projects"), userInfo().username))) {
       this.settleAsk(a, { behavior: "allow" })
       return { ok: true, id }
     }
