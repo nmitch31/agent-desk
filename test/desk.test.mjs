@@ -489,6 +489,24 @@ describe("desk end to end with a fake claude", () => {
     await post("/api/autocodex", { on: true })
   })
 
+  it("Stop and send now stops a reply that can't read messages and sends the new one next", async () => {
+    const find = (s, id) => s.requests.find((r) => r.id === id)
+    const a = await (await post("/api/send", { text: "sleep please", model: "sonnet" })).json()
+    await until((s) => find(s, a.id)?.status === "running")
+    // Another model can't take it mid-run: without interrupt it would queue; with it, the working reply is stopped.
+    const b = await (await post("/api/send", { text: "change of plan", model: "opus", thread: a.thread, interrupt: true })).json()
+    assert.equal(b.ok, true)
+    assert.match(b.message, /Stopping the working reply/)
+    const s = await until((s) => find(s, b.id)?.status === "done", 30000)
+    assert.equal(find(s, a.id).status, "stopped")
+    assert.equal(desk.store.find(b.id).afterStop, a.id)
+    assert.match(desk.prompt(desk.store.find(b.id)), /stopped your previous reply partway[\s\S]*change of plan/)
+    // Nothing working: interrupt is just a normal send.
+    const c = await (await post("/api/send", { text: "plain", model: "sonnet", thread: a.thread, interrupt: true })).json()
+    assert.equal(desk.store.find(c.id).afterStop, undefined)
+    await until((s) => find(s, c.id)?.status === "done")
+  })
+
   it("stops background jobs after the reply is written and keeps the reply as done", async () => {
     const find = (s, id) => s.requests.find((r) => r.id === id)
     const a = await (await post("/api/send", { text: "bgjob longjob preview server", model: "sonnet" })).json()

@@ -197,7 +197,7 @@ export default function App() {
   }
   // A new conversation starts in the project picked for it; with the list filtered to one project, that one.
   const project = state.projects.some((p) => p.id === newProject) ? newProject : ""
-  const send = async (override?: string, reviewed = false): Promise<boolean | undefined> => {
+  const send = async (override?: string, reviewed = false, interrupt = false): Promise<boolean | undefined> => {
     const body = (override ?? text).trim()
     if ((!body && !pics.length) || sending) return
     const sentFrom = current
@@ -236,7 +236,7 @@ export default function App() {
     }
     setSending(true)
     try {
-      const res = await sendMessage(body, t && !t.workbench ? "" : model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })), newStyle, newImprove)
+      const res = await sendMessage(body, t && !t.workbench ? "" : model, t ? t.id : null, project, pics.map(({ name, type, data }) => ({ name, type, data })), newStyle, newImprove, interrupt)
       if (!res?.ok) return
       done()
       for (const p of pics) URL.revokeObjectURL(p.url)
@@ -248,7 +248,7 @@ export default function App() {
   }
   const composer = (
     <Composer key={current || "new"} newImprove={newImprove} setNewImprove={setNewImprove} t={t} state={state} text={text} setText={setText} model={model} setModel={pickModel} project={project} setProject={setNewProject} newStyle={newStyle} setNewStyle={setNewStyle}
-      flash={flash} boxRef={box} onSend={async body => !!await send(body, body !== undefined)} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
+      flash={flash} boxRef={box} onSend={async (body, interrupt) => !!await send(body, body !== undefined, interrupt)} sending={sending} onArchived={() => select(null)} pics={pics} setPics={setPics}
       onCreate={async (prompt) => {
         setSending(true)
         try {

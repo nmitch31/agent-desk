@@ -89,7 +89,7 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
   boxRef: RefObject<HTMLTextAreaElement | null>
   newImprove: boolean
   setNewImprove: (on: boolean) => void
-  onSend: (body?: string) => Promise<boolean>
+  onSend: (body?: string, interrupt?: boolean) => Promise<boolean>
   sending: boolean
   onArchived: () => void
   pics: Pic[]
@@ -118,10 +118,13 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
     setNewImprove(on)
     return true
   }, text, sending, t ? { thread: t.id } : { project })
-  const send = () => {
+  // Stop and send now: remembered while Improve prompt's review is open, so its Send interrupts too.
+  const interruptNext = useRef(false)
+  const send = (interrupt = false) => {
     if (!canSend) return
+    interruptNext.current = interrupt
     if (prompt.active) void prompt.generate()
-    else void onSend()
+    else void onSend(undefined, interrupt)
   }
   const canSend = (!!text.trim() || pics.length > 0) && !sending
 
@@ -148,7 +151,10 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
   const working = t?.items.find((r) => r.status === "running")
   const steer = !!working && working.provider !== "openai" && working.model === model && !t?.items.some((r) => r.status === "queued")
 
-  const sendLabel = prompt.active ? "Improve prompt" : steer ? "Send now" : "Send"
+  // A working reply that can't read this message mid-run (Codex, or another model): Send queues it behind; Stop and
+  // send now stops the reply and sends this next.
+  const blocked = !!working && !steer
+  const sendLabel = prompt.active ? "Improve prompt" : steer ? "Send now" : blocked ? "Send after it finishes" : "Send"
   return (
     <form
       onSubmit={(e) => { e.preventDefault(); send() }}
@@ -246,7 +252,7 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
         {!t?.workbench && <ModeSwitch t={t} newStyle={newStyle} setNewStyle={setNewStyle} />}
         <AutoCodexSwitch state={state} />
         {prompt.toggle}
-        {prompt.review(onSend, steer ? "Send now" : "Send")}
+        {prompt.review((body) => onSend(body, interruptNext.current), steer ? "Send now" : interruptNext.current ? "Stop and send now" : "Send")}
         <Select10 label="Model" value={model} onValueChange={setModel}
           groups={modelOptions(state.models, state.providers)} title="Applies only to this conversation. You can change it between messages." />
         <input ref={fileRef} type="file" accept={PIC_TYPES.join(",")} multiple hidden
@@ -278,6 +284,9 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
             : <Button type="button" variant="ghost" size="xs" className="gap-1 text-muted-foreground" disabled={t.active}
                 title={t.active ? "Wait for it to finish first" : "Move this conversation to Archived; a follow-up brings it back"}
                 onClick={async () => { const res = await archive(t.id, true); if (res?.ok) onArchived() }}><Archive className="size-3.5" /> Archive</Button>)}
+          {blocked && <Button type="button" variant="outline" disabled={!canSend} className="rounded-full px-4"
+            title="Stop the working reply now and send this as the next message (it checks what was already done first)"
+            onClick={() => send(true)}>Stop and send now</Button>}
           <Button type="submit" disabled={!canSend} className="rounded-full px-4">{sending ? "Sending..." : sendLabel}</Button>
         </div>
       </div>

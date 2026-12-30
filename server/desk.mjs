@@ -23,6 +23,7 @@ const HANDOVER_KEEP = 24000 // characters of earlier messages handed to a model 
 // The user, 2026-12-25: a background process that never ends (a preview server, a watcher) keeps the reply open
 // forever. Default to a time limit; the user may say otherwise for a task they want kept running.
 const BACKGROUND_NOTE = "Background processes: anything you start in the background that does not end by itself (a preview or dev server, a file watcher, a log tail) must get a time limit (for example `timeout 2h <command>`) or be stopped before your reply ends, unless the user explicitly asked for it to keep running. Jobs that end by themselves (renders, builds, tests, downloads) may run to completion."
+const AFTER_STOP_NOTE = "(The user stopped your previous reply partway through to send this message. Check what that reply already did, files and commands included, before going on; do not redo finished work.)"
 const RESUME_GRACE_MS = 60000 // wait this long past Claude's reset time before resuming a paused Hand off reply
 const IMPROVE_KEEP = 16000 // characters of the conversation's latest turns given to the prompt drafter
 
@@ -280,7 +281,18 @@ export class Desk {
     this.pump()
   }
 
-  send({ text, model, thread, project, images, from, noSteer = false, style, improve }) {
+  send({ text, model, thread, project, images, from, noSteer = false, style, improve, interrupt = false }) {
+    // Stop and send now (the user, 2026-12-30): for a working reply that can't read messages mid-run (Codex, or another
+    // model), stop it and send this as the next turn instead of waiting behind it.
+    if (interrupt === true) {
+      const running = thread ? this.store.thread(thread).find((x) => x.status === "running") : null
+      if (!running) return this.send({ text, model, thread, project, images, from, style, improve })
+      const out = this.send({ text, model, thread, project, images, from, noSteer: true, style, improve })
+      if (!out.ok) return out
+      this.store.update(out.id, { afterStop: running.id })
+      this.stop(running.id)
+      return { ...out, message: "Stopping the working reply; your message goes next." }
+    }
     const pics = this.checkImages(images)
     if (pics.error) return { ok: false, message: pics.error }
     let body = String(text || "").trim()
@@ -897,7 +909,9 @@ export class Desk {
       earlier.findLastIndex((x) => x.session && this.providerOf(x) === provider) + 1
     const unseen = earlier.slice(from).filter((x) => x.result &&
       (x.status === "done" || x.status === "stopped" || (workbench && x.profile && x.status === "failed")))
-    let text = r.text
+    // Stop and send now: the reply before was stopped partway so this message could go at once.
+    const said = r.afterStop ? `${AFTER_STOP_NOTE}\n\n${r.text}` : r.text
+    let text = said
     // A Workbench item's first Implement/Adjust turn carries the whole rulebook and the month's brief; later turns
     // (and Resume) only say "everything from the start still applies". Codex starts a fresh session each time, so it
     // gets that turn in full, never cut by the length limit below. (Not when it is the very message being taken over:
@@ -930,7 +944,7 @@ export class Desk {
       const lead = unseen[0].kind === "handover" && unseen[0].from && unseen.length === 1
         ? "This conversation continues earlier work. Treat the handover as context you already know; check the current state (files, git) before relying on it, and do not redo finished work."
         : "Earlier in this conversation, answered by another model. Treat it as context you already know; do not redo that work."
-      text = `${lead}\n\n${story}\n\n---\n\nThe user's new message:\n${r.text}`
+      text = `${lead}\n\n${story}\n\n---\n\nThe user's new message:\n${said}`
     }
     // Codex has no flag for extra instructions, so a new Codex session reads the desk's rules ahead of the message.
     if (this.providerOf(r) === "openai" && workbench) {

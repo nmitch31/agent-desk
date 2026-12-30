@@ -33,8 +33,9 @@ export const draftProject = (summary: string, opts: { raw?: boolean; draft?: str
   act("/api/project-draft", { summary, ...opts }) as Promise<(Result & { draft?: string }) | null>
 
 export interface Attachment { name: string; type: string; data: string } // data: base64, no "data:" prefix
-export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = [], style: "careful" | "handoff" = "careful", improve = false) =>
-  act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(thread ? {} : { style, improve }), ...(images.length ? { images } : {}) })
+// interrupt: Stop and send now (stop the conversation's working reply and send this next).
+export const sendMessage = (text: string, model: string, thread: string | null, project = "", images: Attachment[] = [], style: "careful" | "handoff" = "careful", improve = false, interrupt = false) =>
+  act("/api/send", { text, model, thread, project: thread ? undefined : project, ...(thread ? {} : { style, improve }), ...(images.length ? { images } : {}), ...(interrupt && thread ? { interrupt } : {}) })
 // Pictures saved on the desk first, for a turn another program starts (the workbench's Discuss and Adjust).
 export async function uploadImages(images: Attachment[]): Promise<Picture[] | null> {
   const res = await act("/api/upload", { images })
