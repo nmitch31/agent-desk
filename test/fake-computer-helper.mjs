@@ -12,7 +12,8 @@ out({ event: "ready", width: 1920, height: 1080 })
 createInterface({ input: process.stdin }).on("line", (line) => {
   const c = JSON.parse(line)
   if (process.env.FAKE_COMPUTER_LOG) appendFileSync(process.env.FAKE_COMPUTER_LOG, `${line}\n`)
-  const r = { id: c.id, ok: true, window: "Test window" }
+  const r = { id: c.id, ok: true, window: "Test window", app: "testapp" }
+  if (c.op === "at") { r.atTitle = process.env.FAKE_AT_TITLE || "Test window"; r.atApp = "testapp" }
   if (c.op === "shot") r.jpeg = JPEG
   if (c.op === "password") r.password = password
   if (c.op === "type" && c.text === "<password box>") password = true

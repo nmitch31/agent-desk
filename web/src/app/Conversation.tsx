@@ -59,7 +59,7 @@ export function Conversation({ t, state, now, composer, onBack }: {
     <section aria-label="Conversation" data-workdir={state.projects.find((p) => p.id === t.project)?.path || state.workdir} className="flex min-h-0 min-w-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Header t={t} onBack={onBack} />
-        {t.computer && <ComputerPanel t={t} />}
+        {t.computer && <ComputerPanel t={t} block={state.computerBlock || []} />}
 
         {t.needs && (
           <div className="shrink-0 border-b bg-muted/30 xl:hidden">

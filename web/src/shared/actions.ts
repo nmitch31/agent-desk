@@ -40,6 +40,15 @@ export const sendMessage = (text: string, model: string, thread: string | null, 
 export const saveComputerMode = (thread: string, mode: ComputerMode) => act("/api/computer/mode", { thread, mode })
 export const clearComputer = (thread: string) => act("/api/computer/clear", { thread })
 export const makeComputerVideo = (thread: string) => act("/api/computer/video", { thread })
+export const saveComputerScreen = (thread: string, screen: number) => act("/api/computer/mode", { thread, screen })
+export const saveComputerBlock = (list: string[]) => act("/api/computer/block", { list })
+// Quiet, at most once a second: the person is typing in a Computer conversation's box.
+let typedAt = 0
+export function computerTyping(thread: string) {
+  if (Date.now() - typedAt < 1000) return
+  typedAt = Date.now()
+  void fetch("/api/computer/typing", { method: "POST", headers: { "Content-Type": "application/json", "X-Desk": "1" }, body: JSON.stringify({ thread }) }).catch(() => {})
+}
 // Pictures saved on the desk first, for a turn another program starts (the workbench's Discuss and Adjust).
 export async function uploadImages(images: Attachment[]): Promise<Picture[] | null> {
   const res = await act("/api/upload", { images })

@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
-import { looksLikeCard, parseKeys } from "../server/computer-mcp.mjs"
+import { blockList, blockedBy, looksLikeCard, parseKeys } from "../server/computer-mcp.mjs"
 import { loadConfig } from "../server/config.mjs"
 import { createDesk } from "../server/index.mjs"
 
@@ -25,7 +25,7 @@ test("keys and card numbers", () => {
 })
 
 // The MCP server with the stand-in helper, and a stand-in desk that records prompts and answers permission cards.
-async function harness(t, mode, allow = true) {
+async function harness(t, mode, allow = true, { at = "Test window", typing = () => null, block = "[]" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "desk-computer-"))
   const asks = []
   const desk = createServer(async (req, res) => {
@@ -34,6 +34,7 @@ async function harness(t, mode, allow = true) {
     const b = JSON.parse(body || "{}")
     res.setHeader("Content-Type", "application/json")
     if (req.url === "/api/ask") { asks.push(b); return res.end(JSON.stringify({ ok: true, id: String(asks.length) })) }
+    if (req.url === "/api/ask/typing") return res.end(JSON.stringify({ ok: true, idleMs: typing() }))
     if (req.url === "/api/ask/wait") return res.end(JSON.stringify({ ok: true, done: true, answer: allow ? { behavior: "allow" } : { behavior: "deny", message: "No thanks." } }))
     res.statusCode = 404
     res.end("{}")
@@ -44,7 +45,7 @@ async function harness(t, mode, allow = true) {
     stdio: ["pipe", "pipe", "inherit"],
     env: { ...process.env, DESK_ASK_URL: `http://127.0.0.1:${desk.address().port}`, DESK_ASK_TOKEN: "tok", DESK_COMPUTER_MODE: mode,
       DESK_COMPUTER_DIR: join(dir, "shots"), DESK_COMPUTER_SHELL: process.execPath, DESK_COMPUTER_HELPER: join(HERE, "fake-computer-helper.mjs"),
-      DESK_COMPUTER_SETTLE_MS: "0", FAKE_COMPUTER_LOG: join(dir, "ops.log") },
+      DESK_COMPUTER_SETTLE_MS: "0", FAKE_COMPUTER_LOG: join(dir, "ops.log"), FAKE_AT_TITLE: at, DESK_COMPUTER_BLOCK: block, DESK_COMPUTER_TYPING_IDLE_MS: "300" },
   })
   t.after(() => { child.kill(); desk.close(); rmSync(dir, { recursive: true, force: true }) })
   const waiting = new Map()
@@ -76,6 +77,27 @@ test("Medium acts at once, scales to the screen and looks again", async (t) => {
   assert.ok(files.includes("00001.jpg") && files.includes("log.jsonl"))
 })
 
+test("the never-touch list: Agent Desk always, then the person's words and programs", async (t) => {
+  const list = blockList('["Bank", "KeePass.exe"]')
+  assert.equal(blockedBy(list, "(3) Agent Desk and 2 more pages - Microsoft Edge", "msedge"), "Agent Desk")
+  assert.equal(blockedBy(list, "My Bank - Online", "chrome"), "Bank")
+  assert.equal(blockedBy(list, "Database.kdbx", "KeePass"), "KeePass.exe")
+  assert.equal(blockedBy(list, "DaVinci Resolve", "Resolve"), "")
+  const h = await harness(t, "medium", true, { at: "(2) Agent Desk - Microsoft Edge" })
+  const r = await h.call("click", { x: 10, y: 10, why: "Press Allow" })
+  assert.equal(r.isError, true)
+  assert.match(said(r), /never-touch list \("Agent Desk"\)/)
+  assert.equal(h.ops().some((o) => o.op === "click"), false)
+})
+
+test("it waits while the person is typing in Agent Desk", async (t) => {
+  const start = Date.now()
+  const h = await harness(t, "medium", true, { typing: () => Math.max(0, Date.now() - start - 400) }) // typing for the first ~0.4 s
+  await h.call("click", { x: 10, y: 10 })
+  assert.ok(Date.now() - start >= 600, "the click waited for the typing to stop")
+  assert.ok(h.ops().some((o) => o.op === "click"))
+})
+
 test("never types into a password box or types a card number", async (t) => {
   const h = await harness(t, "medium")
   await h.call("type", { text: "<password box>" })
@@ -105,10 +127,11 @@ test("Slow asks on a card before each action and does nothing when denied", asyn
   const denied = await harness(t, "slow", false)
   await denied.call("screenshot") // looking needs no card
   assert.equal(denied.asks.length, 0)
-  const r = await denied.call("click", { x: 10, y: 10 })
+  const r = await denied.call("click", { x: 10, y: 10, why: "Open the File menu" })
   assert.equal(denied.asks[0].kind, "permission")
+  assert.equal(denied.asks[0].payload.input.description, "Open the File menu?") // the card's headline, read out in voice mode
   assert.equal(denied.asks[0].payload.tool, "Computer")
-  assert.match(denied.asks[0].payload.input.command, /Click at \(10, 10\)/)
+  assert.match(denied.asks[0].payload.input.command, /Open the File menu \(click at \(10, 10\)\)/)
   assert.match(said(r), /Not done: No thanks/)
   assert.equal(denied.ops().some((o) => o.op === "click"), false)
   const allowed = await harness(t, "slow", true)
@@ -154,7 +177,21 @@ test("a Computer conversation: Careful only, Claude only, its own tools", (t) =>
   assert.equal(desk.args(plain).includes("--tools"), false)
   assert.doesNotMatch(JSON.stringify(desk.args(plain)), /computer-mcp/)
   assert.equal(desk.computerShots(plain.thread), null)
-  assert.deepEqual(desk.computerShots(r.thread), { mode: "slow", steps: [], shots: 0, last: 0, video: false })
+  assert.deepEqual(desk.computerShots(r.thread), { mode: "slow", screen: 0, steps: [], shots: 0, last: 0, video: false })
+
+  // The screen it works on, the never-touch list and typing pings reach the run.
+  assert.ok(desk.setComputerMode({ thread: r.thread, screen: 1 }).ok)
+  assert.equal(desk.setComputerMode({ thread: r.thread, screen: -1 }).ok, false)
+  assert.equal(desk.computerMode(r.thread), "slow") // a screen change keeps the mode
+  assert.ok(desk.setComputerBlock({ list: [" Bank ", "keepass", "Bank", ""] }).ok)
+  assert.deepEqual(desk.computerBlock(), ["Bank", "keepass"])
+  const env = JSON.parse(desk.args(r)[desk.args(r).indexOf("--mcp-config") + 1]).mcpServers.computer.env
+  assert.equal(env.DESK_COMPUTER_SCREEN, "1")
+  assert.deepEqual(JSON.parse(env.DESK_COMPUTER_BLOCK), ["Bank", "keepass"])
+  assert.equal(desk.computerTyping({ thread: plain.thread }).ok, false)
+  assert.ok(desk.computerTyping({ thread: r.thread }).ok)
+  assert.ok(desk.askTyping(desk.askToken(r)).idleMs < 1000)
+  assert.equal(desk.askTyping(desk.askToken(plain)).ok, false)
 })
 
 test("the stop prompt stops only a computer run, with the reason", (t) => {

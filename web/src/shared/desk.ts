@@ -125,6 +125,7 @@ export interface State {
   chosenModel: string
   styles: Record<string, "careful" | "handoff"> // each conversation's Careful / Hand off mode
   wbItems: Record<string, { improve?: boolean; style?: "careful" | "handoff"; model?: string }> // each workbench item's own mode and model, by "<month>:<item>"
+  computerBlock?: string[] // computer use never touches these windows (title words or program names)
   autoCodex: boolean // automatic switching in either direction
   codexLimit: string | null
   claudeLimit: string | null // when Claude's usage limit resets, while it is known and still ahead

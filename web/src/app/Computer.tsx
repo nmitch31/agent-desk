@@ -2,15 +2,54 @@
 // control" bar with a big Stop while a reply is working, the latest screenshot, and a step-by-step replay of every
 // screenshot saved on this computer (with a video export and a delete button).
 import { useEffect, useState } from "react"
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Film, MonitorPlay, Pause, Play, Square, Trash2 } from "lucide-react"
+import { Ban, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Film, MonitorPlay, Pause, Play, Square, Trash2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { ComputerMode, Thread } from "@/shared/desk"
-import { clearComputer, makeComputerVideo, saveComputerMode, stopRequest } from "@/shared/actions"
+import { clearComputer, makeComputerVideo, saveComputerBlock, saveComputerMode, saveComputerScreen, stopRequest } from "@/shared/actions"
 
 interface Step { at: string; shot?: number; note?: string; window?: string; action?: string; error?: string; why?: string }
-interface Info { mode: ComputerMode; steps: Step[]; shots: number; last: number; video: boolean }
+interface Info { mode: ComputerMode; screen: number; steps: Step[]; shots: number; last: number; video: boolean }
+interface ScreenInfo { index: number; width: number; height: number; x: number; y: number; primary: boolean }
+
+// The screens on this computer, fetched once per page load.
+let screensOnce: Promise<ScreenInfo[]> | null = null
+const loadScreens = () => (screensOnce ||= fetch("/api/computer/screens", { method: "POST", headers: { "Content-Type": "application/json", "X-Desk": "1" }, body: "{}" })
+  .then((r) => r.json()).then((b: { screens?: ScreenInfo[] }) => b.screens || []).catch(() => []))
+
+// Where each screen sits, in words ("above the main screen").
+function place(s: ScreenInfo, main: ScreenInfo | undefined) {
+  if (s.primary || !main) return "main screen"
+  if (s.y + s.height <= main.y) return "above"
+  if (s.y >= main.y + main.height) return "below"
+  return s.x < main.x ? "left" : "right"
+}
+
+// The never-touch list: one window title word or program name per line. Agent Desk itself is always on it.
+function NeverTouch({ list }: { list: string[] }) {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState(list.join("\n"))
+  useEffect(() => { if (!open) setDraft(list.join("\n")) }, [list, open])
+  return (
+    <span className="relative">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+        title="Windows that computer use never clicks or types into">
+        <Ban className="size-3.5" /> Never touch{list.length ? ` (${list.length})` : ""}
+      </button>
+      {open && (
+        <div className="absolute top-full left-0 z-30 mt-1 w-80 max-w-[85vw] rounded-xl border bg-popover p-3 shadow-lg">
+          <p className="mb-2 text-xs text-muted-foreground">One per line: a word in a window's title (a site's page title counts, like "Bank of") or a program name (like "keepass"). It refuses to click, scroll or type on those windows. Agent Desk itself is always on the list. Applies from its next message.</p>
+          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={5} className="w-full rounded-lg border bg-background p-2 font-mono text-xs" placeholder="(empty)" />
+          <div className="mt-2 flex justify-end gap-2">
+            <Button type="button" size="xs" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="button" size="xs" onClick={async () => { const res = await saveComputerBlock(draft.split("\n").map((x) => x.trim()).filter(Boolean)); if (res?.ok) setOpen(false) }}>Save</Button>
+          </div>
+        </div>
+      )}
+    </span>
+  )
+}
 
 const COMPUTER_MODES: { mode: ComputerMode; label: string; about: string }[] = [
   { mode: "slow", label: "Slow", about: "Asks you on a card before every click or keystroke" },
@@ -36,8 +75,10 @@ export function ComputerModes({ mode, pick, off }: { mode: ComputerMode | ""; pi
   )
 }
 
-export function ComputerPanel({ t }: { t: Thread }) {
+export function ComputerPanel({ t, block }: { t: Thread; block: string[] }) {
   const [info, setInfo] = useState<Info | null>(null)
+  const [screens, setScreens] = useState<ScreenInfo[]>([])
+  useEffect(() => { void loadScreens().then(setScreens) }, [])
   const [open, setOpen] = useState(true)
   const [at, setAt] = useState<number | null>(null) // the screenshot shown while replaying; null = follow the latest
   const [playing, setPlaying] = useState(false)
@@ -86,7 +127,7 @@ export function ComputerPanel({ t }: { t: Thread }) {
       {working && (
         <div role="status" className="flex flex-wrap items-center gap-2 bg-rose-600 px-4 py-2 text-sm font-medium text-white">
           <span className="relative flex size-2.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-white/70" /><span className="relative inline-flex size-2.5 rounded-full bg-white" /></span>
-          Claude can use your computer now. Press Esc or move the mouse to stop it.
+          Claude can use your computer now. Press Esc, or move the mouse on {screens.length > 1 && info?.screen ? `screen ${info.screen + 1}` : "the main screen"}, to stop it.
           <Button type="button" size="sm" variant="secondary" disabled={!!working.stopRequested}
             onClick={() => void stopRequest(working.id)} className="ml-auto gap-1.5 rounded-full font-semibold">
             <Square className="size-3.5 fill-current" /> {working.stopRequested ? "Stopping..." : "Stop"}
@@ -96,6 +137,14 @@ export function ComputerPanel({ t }: { t: Thread }) {
       <div className="flex flex-wrap items-center gap-2 px-4 py-2 text-xs">
         <span className="font-medium">Computer use</span>
         <ComputerModes mode={mode} pick={(m) => { if (m && m !== mode) void saveComputerMode(t.id, m) }} />
+        {screens.length > 1 && (
+          <select aria-label="Screen it works on" value={info?.screen ?? 0} className="rounded-full border bg-muted/60 px-2 py-1 text-xs"
+            title="The screen computer use looks at and works on. Moving the mouse on another screen never stops it."
+            onChange={(e) => { void saveComputerScreen(t.id, Number(e.target.value)).then(() => setTick((n) => n + 1)) }}>
+            {screens.map((s) => <option key={s.index} value={s.index}>Screen {s.index + 1} ({place(s, screens.find((x) => x.primary))}, {s.width}x{s.height})</option>)}
+          </select>
+        )}
+        <NeverTouch list={block} />
         {latestStop && !working && <span className="text-muted-foreground">Last stop: {latestStop.why}.</span>}
         <span className="ml-auto hidden text-muted-foreground sm:inline">{info ? `${info.shots} screenshot${info.shots === 1 ? "" : "s"} on this computer` : ""}</span>
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="text-muted-foreground hover:text-foreground" title={open ? "Hide the screen" : "Show the screen"}>

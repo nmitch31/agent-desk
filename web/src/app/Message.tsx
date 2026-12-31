@@ -1,6 +1,6 @@
 // One message in the thread: what you asked, then the reply under it (live while it is being written).
 import { useState, type ReactNode } from "react"
-import { Clock, Forward, MessagesSquare, RefreshCcw, Square, X } from "lucide-react"
+import { Clock, Forward, MessagesSquare, RefreshCcw, Square, Volume2, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -10,6 +10,7 @@ import { queuedWhy, shortTool, stepText } from "./lib"
 import { AskCards } from "./Ask"
 import { Transcript } from "./Transcript"
 import { AuthorMark, Markdown, StatusBadge } from "./parts"
+import { canSpeak, speak } from "./speech"
 import Alert25 from "./ui/alert-25"
 import Button9 from "./ui/button-9"
 import Collapsible1 from "./ui/collapsible-1"
@@ -103,6 +104,12 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex, bar }
       <div className="relative">
         <div className={cn(clamp && "max-h-80 overflow-hidden")}><Markdown text={result} /></div>
         {partial && <p className="mt-1 text-xs text-muted-foreground italic">Loading the rest of this reply...</p>}
+        {canSpeak() && (
+          <button type="button" onClick={() => speak(result)} title="Read this reply aloud (click again to start over)"
+            className="relative mt-1 mr-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <Volume2 className="size-3.5" /> Read aloud
+          </button>
+        )}
         {clamp && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-linear-to-t from-card to-transparent" />}
         {!latest && result.length > 1800 && (
           <button type="button" onClick={() => setFull(!full)} className="relative mt-2 text-xs font-medium text-sky-700 hover:underline dark:text-sky-300">

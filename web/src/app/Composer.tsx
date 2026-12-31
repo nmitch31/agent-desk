@@ -13,6 +13,8 @@ import { commandList, matchCommands, PIC_COUNT, PIC_TYPES, readPics, type Pic } 
 import { endOf, lastModelRun, modelName, modelOptions, projectName, projectOptions, startOf } from "./lib"
 import { PermissionPanel } from "./Permission"
 import { ComputerModes } from "./Computer"
+import { VoiceBar } from "./Voice"
+import { computerTyping } from "@/shared/actions"
 import type { ComputerMode } from "@/shared/desk"
 import Select10 from "./ui/select-10"
 import { useImageMentions } from "./ImageMentions"
@@ -217,6 +219,7 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
           placeholder={steer ? "Correct it, add a detail, or change the plan while it works." : suggestion ? `${suggestion}   (Tab to use)` : "Hand off a task or ask a question. It keeps working after you close this page."}
           onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); void addFiles(files) } }}
           onKeyDown={(e) => {
+            if (t?.computer && t.active) computerTyping(t.id) // its run waits while you type here
             if (mentions.keyDown(e)) return
             if (e.key === "Tab" && !e.shiftKey && !text && suggestion) { e.preventDefault(); setText(suggestion); return }
             if (matches.length && !e.nativeEvent.isComposing) {
@@ -255,6 +258,7 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
         )}
         {!t?.workbench && !t?.computer && !(newComputer && !t) && <ModeSwitch t={t} newStyle={newStyle} setNewStyle={setNewStyle} />}
         {!t && <ComputerModes off mode={newComputer} pick={setNewComputer} />}
+        <VoiceBar t={t} computer={!!t?.computer || (!t && !!newComputer)} say={(body) => onSend(body)} text={text} setText={setText} />
         {(t?.computer || (!t && newComputer)) && <span className="text-xs text-muted-foreground">Careful mode only</span>}
         <AutoCodexSwitch state={state} />
         {prompt.toggle}

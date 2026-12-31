@@ -139,7 +139,8 @@ const COMPUTER_SCRIPT = join(import.meta.dirname, "computer-mcp.mjs")
 export const COMPUTER_MODES = ["slow", "medium", "fast"]
 const COMPUTER_NOTE = `## Computer use (this conversation)
 You control the person's Windows computer through the mcp__computer tools: take a screenshot first, then click, type, press keys and scroll, and look again after each step to check it worked (each action returns a fresh screenshot of the main screen; coordinates are in that screenshot's pixels). You have no other tools here.
-The person is at the computer and can talk to you while you work: read and follow their new messages. They stop you by pressing Esc or moving the mouse; when a tool says you were stopped, end your reply at once with where you got to.
+You work on one screen (the person picks which); they may have Agent Desk open on another screen and talk or type to you from there, often by voice: read and follow their new messages (spoken ones can have small transcription slips). They stop you by pressing Esc or moving the mouse on your screen; when a tool says you were stopped, end your reply at once with where you got to.
+Give every action a short plain "why" ("Open the File menu"): Slow mode shows it on the Allow card and may read it out. Some windows are on a never-touch list (Agent Desk itself always is): if a tool refuses one, work around it (for example open apps from the taskbar or Start) or ask the person.
 Rules:
 - Never type, paste or read out passwords, one-time codes or payment card details, and never change saved passwords or security settings. When a sign-in or payment needs them, stop and ask the person to type them.
 - Before anything that buys, pays, sends, posts, publishes, deletes, uninstalls, or accepts terms on the person's behalf, stop and ask with ask_user, naming exactly what will happen.
@@ -381,14 +382,63 @@ export class Desk {
 
   computerDir(thread) { return /^[\w-]{6,64}$/.test(String(thread || "")) ? join(this.config.data, "computer", thread) : "" }
 
-  setComputerMode({ thread, mode }) {
-    if (!COMPUTER_MODES.includes(mode)) return { ok: false, message: "Computer use is Slow, Medium or Fast." }
+  setComputerMode({ thread, mode, screen }) {
     if (!this.computerMode(thread)) return { ok: false, message: "That is not a Computer conversation." }
     const meta = this.store.state.meta[thread]
+    // Which screen it works on (0 = the main screen), from its next message.
+    if (screen !== undefined) {
+      if (!Number.isInteger(screen) || screen < 0 || screen > 8) return { ok: false, message: "Unknown screen." }
+      this.store.state.meta[thread] = { ...meta, computer: { ...meta.computer, screen } }
+      this.store.save()
+      return { ok: true, message: `It works on ${screen ? `screen ${screen + 1}` : "the main screen"} from its next message. Moving the mouse on another screen never stops it.` }
+    }
+    if (!COMPUTER_MODES.includes(mode)) return { ok: false, message: "Computer use is Slow, Medium or Fast." }
     this.store.state.meta[thread] = { ...meta, computer: { ...meta.computer, mode }, model: this.computerModel(meta.model, mode) }
     this.store.save()
     const what = { slow: "Slow: each action waits for your Allow on a card.", medium: "Medium: it acts on its own and looks after every step.", fast: "Fast: Sonnet, smaller screenshots, several actions per look." }
     return { ok: true, message: `${what[mode]} From its next message.` }
+  }
+
+  // The never-touch list (the user, 2026-12-31): window titles or program names computer use refuses to act on. Agent
+  // Desk itself is always on it (computer-mcp.mjs). Only ever narrows what a run may do.
+  computerBlock() { return Array.isArray(this.store.state.computerBlock) ? this.store.state.computerBlock : [] }
+
+  setComputerBlock({ list }) {
+    if (!Array.isArray(list)) return { ok: false, message: "Send a list." }
+    const clean = [...new Set(list.map((x) => String(x || "").trim().slice(0, 120)).filter(Boolean))].slice(0, 100)
+    this.store.state.computerBlock = clean
+    this.store.save()
+    return { ok: true, message: clean.length ? `Never touch: ${clean.join(", ")}. Applies from the next message.` : "The never-touch list is empty (Agent Desk itself is always on it)." }
+  }
+
+  // The page pings while the person types in a Computer conversation's box; its run waits until they stop.
+  computerTyping({ thread }) {
+    if (!this.computerMode(thread)) return { ok: false }
+    this.typingAt ||= new Map()
+    this.typingAt.set(thread, Date.now())
+    return { ok: true }
+  }
+
+  askTyping(token) {
+    const run = this.store.find(this.runOfToken(token))
+    if (!run || !this.computerMode(run.thread)) return { ok: false, message: "Not a computer run." }
+    const at = this.typingAt?.get(run.thread)
+    return { ok: true, idleMs: at ? Date.now() - at : null }
+  }
+
+  // The screens on this computer (the helper lists them; cached for a minute).
+  computerScreens() {
+    if (this.screensCache && Date.now() - this.screensCache.at < 60000) return Promise.resolve(this.screensCache.out)
+    if (process.platform !== "win32") return Promise.resolve({ ok: true, screens: [] })
+    return new Promise((resolve) => {
+      const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(import.meta.dirname, "computer-helper.ps1"), "--screens"],
+        { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] })
+      let out = ""
+      child.stdout.on("data", (d) => { out += d })
+      const done = (screens) => { const r = { ok: true, screens }; this.screensCache = { at: Date.now(), out: r }; resolve(r) }
+      child.on("error", () => resolve({ ok: true, screens: [] }))
+      child.on("close", () => { try { done(JSON.parse(out.trim())) } catch { resolve({ ok: true, screens: [] }) } })
+    })
   }
 
   // The conversation's saved screenshots and steps, for the page's replay.
@@ -404,7 +454,7 @@ export class Desk {
     } catch { /* nothing yet */ }
     const shots = steps.filter((x) => x.shot && existsSync(join(dir, `${String(x.shot).padStart(5, "0")}.jpg`)))
     const video = existsSync(join(dir, "replay.mp4"))
-    return { mode: this.computerMode(thread), steps: steps.slice(-400), shots: shots.length, last: shots.at(-1)?.shot || 0, video }
+    return { mode: this.computerMode(thread), screen: this.store.state.meta[thread]?.computer?.screen || 0, steps: steps.slice(-400), shots: shots.length, last: shots.at(-1)?.shot || 0, video }
   }
 
   computerShot(thread, n) {
@@ -1222,7 +1272,8 @@ export class Desk {
       const servers = { desk: server }
       // Computer use: the screen tools and the desk's question tool only (no files, no shell), never in Hand off.
       const pc = !away && this.computerMode(r.thread)
-      if (pc) servers.computer = { command: process.execPath, args: [COMPUTER_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token, DESK_COMPUTER_MODE: pc, DESK_COMPUTER_DIR: this.computerDir(r.thread), ...(this.config.computerHelper ? { DESK_COMPUTER_HELPER: this.config.computerHelper, DESK_COMPUTER_SHELL: this.config.computerShell || process.execPath } : {}) } }
+      if (pc) servers.computer = { command: process.execPath, args: [COMPUTER_SCRIPT], env: { DESK_ASK_URL: this.askUrl, DESK_ASK_TOKEN: token, DESK_COMPUTER_MODE: pc, DESK_COMPUTER_DIR: this.computerDir(r.thread),
+        DESK_COMPUTER_SCREEN: String(this.store.state.meta[r.thread]?.computer?.screen || 0), DESK_COMPUTER_BLOCK: JSON.stringify(this.computerBlock()), ...(this.config.computerHelper ? { DESK_COMPUTER_HELPER: this.config.computerHelper, DESK_COMPUTER_SHELL: this.config.computerShell || process.execPath } : {}) } }
       args.push("--mcp-config", JSON.stringify({ mcpServers: servers }), ...(away ? [] : ["--permission-prompt-tool", "mcp__desk__approve"]))
       if (pc) args.push("--tools", "", "--allowedTools", "mcp__computer", "mcp__desk__ask_user")
     }
@@ -1810,7 +1861,7 @@ export class Desk {
       ...current, calendar: s.calendar || [], titles: s.titles, archived: s.archived, meta: s.meta, commands: s.commands || {}, models: labels, providers,
       threadModels: Object.fromEntries(threads.map((t) => [t, this.threadModel(t)])),
       chosenModel: this.chosenModel(), wbItems: s.wbItems || {}, styles: Object.fromEntries(threads.map((t) => [t, this.threadStyle(t)])),
-      autoCodex: s.autoCodex !== false, timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
+      computerBlock: this.computerBlock(), autoCodex: s.autoCodex !== false, timeoutSeconds: this.config.timeoutSeconds, maxParallel: this.config.maxParallel,
       workdir: this.config.workdir, permissionMode: this.config.permissionMode, codex: this.config.codexModel || null,
       projects: (this.config.projects || []).map((p) => ({ id: p.id, name: p.name, path: p.path, maxRunning: p.maxRunning, missing: p.missing, start: startText(p), end: endText(p) })),
       endText: END_TEXT, // End session in a conversation without a project

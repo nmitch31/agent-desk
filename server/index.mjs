@@ -143,7 +143,10 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/title": (b) => desk.setTitle(String(b.thread || ""), b.title),
     "/api/model": (b) => desk.setModel({ thread: String(b.thread || ""), model: String(b.model || "") }),
     "/api/style": (b) => desk.setStyle({ style: String(b.style || ""), thread: String(b.thread || "") }),
-    "/api/computer/mode": (b) => desk.setComputerMode({ thread: String(b.thread || ""), mode: String(b.mode || "") }),
+    "/api/computer/mode": (b) => desk.setComputerMode({ thread: String(b.thread || ""), mode: b.mode === undefined ? undefined : String(b.mode), screen: b.screen }),
+    "/api/computer/block": (b) => desk.setComputerBlock({ list: b.list }),
+    "/api/computer/typing": (b) => desk.computerTyping({ thread: String(b.thread || "") }),
+    "/api/computer/screens": () => desk.computerScreens(),
     "/api/computer/clear": (b) => desk.computerClear({ thread: String(b.thread || "") }),
     "/api/computer/video": (b) => desk.computerVideo({ thread: String(b.thread || "") }),
     "/api/needs-done": (b) => desk.needsDone(String(b.id || "")),
@@ -171,6 +174,8 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
         if (req.method === "POST" && url.pathname === "/api/ask/wait") { const r = await desk.askWait(askKey, await readBody(req)); return send(res, r.ok ? 200 : 400, r) }
         // send_to_project with wait: the other conversation's reply.
         if (req.method === "POST" && url.pathname === "/api/ask/reply") { const r = await desk.askReply(askKey, await readBody(req)); return send(res, r.ok ? 200 : 400, r) }
+        // Computer use: how long since the person last typed in this conversation's box (it waits while they type).
+        if (req.method === "POST" && url.pathname === "/api/ask/typing") { const r = desk.askTyping(askKey); return send(res, r.ok ? 200 : 400, r) }
         return send(res, 404, { ok: false, message: "Not found." })
       } catch (e) {
         return send(res, 400, { ok: false, message: e instanceof Error ? e.message : String(e) })

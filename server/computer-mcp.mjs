@@ -25,6 +25,20 @@ const MODE = Object.hasOwn(MODES, process.env.DESK_COMPUTER_MODE) ? process.env.
 const DIR = process.env.DESK_COMPUTER_DIR || ""
 const HELPER = process.env.DESK_COMPUTER_HELPER || join(HERE, "computer-helper.ps1")
 const SETTLE_MS = Number(process.env.DESK_COMPUTER_SETTLE_MS || 500)
+const TYPING_IDLE_MS = Number(process.env.DESK_COMPUTER_TYPING_IDLE_MS || 2000)
+
+// Never touch (the user, 2026-12-31): windows whose title contains an entry, or whose program is named it. Agent Desk is
+// always on it, so a run can never click its own Allow card or type into the page.
+export function blockList(raw) {
+  let list = []
+  try { list = JSON.parse(raw || "[]") } catch { /* none */ }
+  return ["Agent Desk", ...(Array.isArray(list) ? list : [])].map((x) => String(x).trim()).filter(Boolean)
+}
+export function blockedBy(list, title, app) {
+  const t = String(title || "").toLowerCase(), a = String(app || "").toLowerCase().replace(/\.exe$/, "")
+  return list.find((e) => { const x = e.toLowerCase().replace(/\.exe$/, ""); return t.includes(x) || a === x }) || ""
+}
+const BLOCK = blockList(process.env.DESK_COMPUTER_BLOCK)
 
 // Key names the model may use in key / batch, as Windows virtual-key codes.
 const KEYS = {
@@ -68,6 +82,8 @@ export function looksLikeCard(text) {
 }
 
 const POINT = { x: { type: "integer", description: "X in screenshot pixels." }, y: { type: "integer", description: "Y in screenshot pixels." } }
+// Every action says what it is for in plain words: Slow-mode cards show it and voice mode reads it out.
+const WHY = { why: { type: "string", description: "A few plain words saying what this step does, like \"Open the File menu\" or \"Search for DaVinci Resolve\". Always give it." } }
 const ACTION_SCHEMA = {
   type: "object",
   properties: {
@@ -76,20 +92,20 @@ const ACTION_SCHEMA = {
     to_x: { type: "integer" }, to_y: { type: "integer" },
     direction: { type: "string", enum: ["up", "down", "left", "right"] },
     amount: { type: "integer", minimum: 1, maximum: 15 },
-    text: { type: "string" }, keys: { type: "string" }, seconds: { type: "number" },
+    text: { type: "string" }, keys: { type: "string" }, seconds: { type: "number" }, ...WHY,
   },
   required: ["action"],
 }
 
 export const TOOLS = [
-  { name: "screenshot", description: "Look at the main screen. Returns a screenshot; every x/y you give other tools is in this screenshot's pixels.", inputSchema: { type: "object", properties: {} } },
-  { name: "click", description: "Click at a point (left button unless given). Returns a new screenshot.", inputSchema: { type: "object", properties: { ...POINT, button: { type: "string", enum: ["left", "right", "middle"] }, double: { type: "boolean" } }, required: ["x", "y"] } },
-  { name: "move", description: "Move the mouse to a point (hover). Returns a new screenshot.", inputSchema: { type: "object", properties: POINT, required: ["x", "y"] } },
-  { name: "drag", description: "Drag with the left button from (x, y) to (to_x, to_y). Returns a new screenshot.", inputSchema: { type: "object", properties: { ...POINT, to_x: { type: "integer" }, to_y: { type: "integer" } }, required: ["x", "y", "to_x", "to_y"] } },
-  { name: "scroll", description: "Scroll the mouse wheel over a point; amount is notches (about 3 lines each). Returns a new screenshot.", inputSchema: { type: "object", properties: { ...POINT, direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: { type: "integer", minimum: 1, maximum: 15 } }, required: ["x", "y", "direction"] } },
-  { name: "type", description: "Type text where the keyboard focus is (\\n presses Enter). Refused in a password box. Returns a new screenshot.", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
-  { name: "key", description: "Press a key or chord, like \"enter\", \"tab\", \"ctrl+s\", \"alt+f4\", \"win+r\". Returns a new screenshot.", inputSchema: { type: "object", properties: { keys: { type: "string" } }, required: ["keys"] } },
-  { name: "wait", description: "Wait 1 to 10 seconds for something to load, then look again.", inputSchema: { type: "object", properties: { seconds: { type: "number" } }, required: ["seconds"] } },
+  { name: "screenshot", description: "Look at the screen you work on. Returns a screenshot; every x/y you give other tools is in this screenshot's pixels.", inputSchema: { type: "object", properties: {} } },
+  { name: "click", description: "Click at a point (left button unless given). Returns a new screenshot.", inputSchema: { type: "object", properties: { ...POINT, button: { type: "string", enum: ["left", "right", "middle"] }, double: { type: "boolean" }, ...WHY }, required: ["x", "y"] } },
+  { name: "move", description: "Move the mouse to a point (hover). Returns a new screenshot.", inputSchema: { type: "object", properties: { ...POINT, ...WHY }, required: ["x", "y"] } },
+  { name: "drag", description: "Drag with the left button from (x, y) to (to_x, to_y). Returns a new screenshot.", inputSchema: { type: "object", properties: { ...POINT, to_x: { type: "integer" }, to_y: { type: "integer" }, ...WHY }, required: ["x", "y", "to_x", "to_y"] } },
+  { name: "scroll", description: "Scroll the mouse wheel over a point; amount is notches (about 3 lines each). Returns a new screenshot.", inputSchema: { type: "object", properties: { ...POINT, direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: { type: "integer", minimum: 1, maximum: 15 }, ...WHY }, required: ["x", "y", "direction"] } },
+  { name: "type", description: "Type text where the keyboard focus is (\\n presses Enter). Refused in a password box. Returns a new screenshot.", inputSchema: { type: "object", properties: { text: { type: "string" }, ...WHY }, required: ["text"] } },
+  { name: "key", description: "Press a key or chord, like \"enter\", \"tab\", \"ctrl+s\", \"alt+f4\", \"win+r\". Returns a new screenshot.", inputSchema: { type: "object", properties: { keys: { type: "string" }, ...WHY }, required: ["keys"] } },
+  { name: "wait", description: "Wait 1 to 10 seconds for something to load, then look again.", inputSchema: { type: "object", properties: { seconds: { type: "number" }, ...WHY }, required: ["seconds"] } },
   ...(MODE === "fast" ? [{
     name: "batch",
     description: "Fast mode: do up to 8 actions in a row (each like the single tools: click, double_click, right_click, move, drag, scroll, type, key, wait) and look once at the end. Use it only when you are sure of every step without looking in between.",
@@ -177,25 +193,42 @@ const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ..
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // One action, checked. Returns a short description of what was done.
+async function guardAt(p) {
+  const w = await call("at", p)
+  const hit = blockedBy(BLOCK, w.atTitle, w.atApp)
+  if (hit) throw new Error(`Refused: that point is on "${w.atTitle || w.atApp}", which is on the never-touch list ("${hit}").`)
+}
+async function guardFocus(keys = []) {
+  if (keys[0] === 0x5b) return // Win+... goes to Windows itself, whatever is in front
+  const w = await call("window")
+  const hit = blockedBy(BLOCK, w.window, w.app)
+  if (hit) throw new Error(`Refused: the window in front is "${w.window || w.app}", which is on the never-touch list ("${hit}"). Click into the window you are working in first.`)
+}
+
 async function act(a) {
   const name = a.action
   if (name === "click" || name === "double_click" || name === "right_click") {
     const p = toScreen(a.x, a.y)
+    await guardAt(p)
     const button = name === "right_click" ? "right" : ["left", "right", "middle"].includes(a.button) ? a.button : "left"
     const count = name === "double_click" || a.double ? 2 : 1
     await call("click", { ...p, button, count })
     return `${count === 2 ? "double-" : ""}${button === "left" ? "" : `${button} `}clicked at (${a.x}, ${a.y})`
   }
-  if (name === "move") { await call("move", toScreen(a.x, a.y)); return `moved to (${a.x}, ${a.y})` }
+  if (name === "move") { const p = toScreen(a.x, a.y); await guardAt(p); await call("move", p); return `moved to (${a.x}, ${a.y})` }
   if (name === "drag") {
     const p = toScreen(a.x, a.y), q = toScreen(a.to_x, a.to_y)
+    await guardAt(p)
+    await guardAt(q)
     await call("drag", { ...p, x2: q.x, y2: q.y })
     return `dragged (${a.x}, ${a.y}) to (${a.to_x}, ${a.to_y})`
   }
   if (name === "scroll") {
     const dir = ["up", "down", "left", "right"].includes(a.direction) ? a.direction : "down"
     const n = Math.max(1, Math.min(15, Math.round(Number(a.amount) || 3)))
-    await call("scroll", { ...toScreen(a.x, a.y), n: dir === "up" || dir === "left" ? -n : n, horizontal: dir === "left" || dir === "right" })
+    const p = toScreen(a.x, a.y)
+    await guardAt(p)
+    await call("scroll", { ...p, n: dir === "up" || dir === "left" ? -n : n, horizontal: dir === "left" || dir === "right" })
     return `scrolled ${dir} ${n} at (${a.x}, ${a.y})`
   }
   if (name === "type") {
@@ -203,6 +236,7 @@ async function act(a) {
     if (!t) throw new Error("Nothing to type.")
     if (t.length > 5000) throw new Error("Type at most 5000 characters at a time.")
     if (looksLikeCard(t)) throw new Error("Refused: that looks like a payment card number. Never type payment details; ask the person to type them.")
+    await guardFocus()
     if ((await call("password")).password) throw new Error("Refused: the keyboard focus is in a password box. Never type passwords; ask the person to type it themselves.")
     await call("type", { text: t })
     return `typed ${JSON.stringify(t.length > 60 ? `${t.slice(0, 60)}…` : t)}`
@@ -210,6 +244,7 @@ async function act(a) {
   if (name === "key") {
     const k = parseKeys(a.keys)
     if (k.error) throw new Error(k.error)
+    await guardFocus(k.keys)
     // Pasting into a password box is typing a password.
     if (k.keys.includes(0x11) && k.keys.includes(0x56) && (await call("password")).password) throw new Error("Refused: the keyboard focus is in a password box.")
     await call("keys", { keys: k.keys })
@@ -224,6 +259,12 @@ async function act(a) {
 }
 
 function describe(a) {
+  const how = mechanics(a)
+  const why = String(a.why || "").trim().slice(0, 200)
+  return why ? `${why} (${how.replace(/^./, (c) => c.toLowerCase())})` : how
+}
+
+function mechanics(a) {
   const at = a.x !== undefined ? ` at (${a.x}, ${a.y})` : ""
   if (a.action === "type") return `Type ${JSON.stringify(String(a.text ?? "").slice(0, 300))}`
   if (a.action === "key") return `Press ${a.keys}`
@@ -233,12 +274,28 @@ function describe(a) {
   return `${a.action.replace("_", " ")}${at}`.replace(/^./, (c) => c.toUpperCase())
 }
 
+// The person is typing in Agent Desk (the page pings while they type): wait until they stop, so a click here does not
+// pull their keystrokes into another window. At most a minute.
+async function waitForTyping() {
+  if (!URL_BASE || !TOKEN) return
+  for (let waited = 0; waited < 60000 && !stopped;) {
+    let idle = Infinity
+    try { idle = (await deskCall(URL_BASE, TOKEN, "/api/ask/typing", {})).idleMs ?? Infinity } catch { return }
+    if (idle >= TYPING_IDLE_MS) return
+    const pause = Math.max(250, TYPING_IDLE_MS - idle)
+    await sleep(pause)
+    waited += pause
+  }
+}
+
 // Slow mode: the person allows each action on a card first.
 async function allowed(actions) {
   if (MODE !== "slow") return { ok: true }
   if (!URL_BASE || !TOKEN) return { ok: false, message: "Agent Desk is not reachable, so Slow mode can't ask." }
   const lines = actions.map(describe)
-  const a = await askDesk(URL_BASE, TOKEN, "permission", { tool: "Computer", input: { command: lines.join("\n"), description: "Slow mode: allow this step on your computer?" } })
+  // description = the plain-words step(s): the card's headline, and what voice mode reads out.
+  const why = actions.map((x) => String(x.why || "").trim()).filter(Boolean).join(", then ")
+  const a = await askDesk(URL_BASE, TOKEN, "permission", { tool: "Computer", input: { command: lines.join("\n"), description: why ? `${why.slice(0, 280)}?` : "Allow this step on your computer?" } })
   return a?.behavior === "allow" ? { ok: true } : { ok: false, message: a?.message || "The person said no to this step." }
 }
 
@@ -262,10 +319,12 @@ async function tool(name, args = {}) {
     if (!actions.length) return text("No actions given.", true)
     const ok = await allowed(actions)
     if (stopped) return STOPPED()
+    await waitForTyping()
+    if (stopped) return STOPPED()
     if (!ok.ok) return text(`Not done: ${ok.message}`, true)
     if (!banner) {
       banner = true
-      await call("banner", { text: `Agent Desk is using this computer (${MODE[0].toUpperCase()}${MODE.slice(1)}). Press Esc or move the mouse to stop it.` })
+      await call("banner", { text: `Agent Desk is using this computer (${MODE[0].toUpperCase()}${MODE.slice(1)}). Press Esc, or move the mouse on this screen, to stop it.` })
     }
     const done = []
     for (const a of actions) {
