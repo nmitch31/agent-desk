@@ -210,6 +210,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
       if (req.method === "GET" && url.pathname === "/api/state") {
         // Only opt-in clients receive deltas. A restart or any save forces a full refresh.
         if (config.refreshModels?.()) modelRevision++
+        if (config.refreshProjects?.()) modelRevision++
         const revision = instance + "." + store.revision + "." + modelRevision
         const delta = req.headers["x-desk-revision"] === revision
         return send(res, 200, { ...desk.snapshot(delta), revision, delta, permission, workbench: workbench.summary() })

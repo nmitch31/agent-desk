@@ -1,6 +1,6 @@
 // Settings come from environment variables (or a .env-style `desk.env` next to package.json), with safe defaults.
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { modelLabel } from "./progress.mjs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -97,6 +97,19 @@ export function loadConfig(env = process.env) {
   }
   config.projectsFile = resolve(tilde(env.DESK_PROJECTS || join(ROOT, "projects.json")))
   config.projects = loadProjects(config.projectsFile)
+  // A project added to (or changed in) projects.json shows up without a restart (2026-12-31: every new project needed
+  // one). Checked at most every 5 s from the page's poll; a file that doesn't parse keeps the current list.
+  const stamp = () => { try { const s = statSync(config.projectsFile); return `${s.mtimeMs}:${s.size}` } catch { return "" } }
+  let seen = stamp(), nextProjects = Date.now() + 5000
+  config.refreshProjects = (now = Date.now()) => {
+    if (now < nextProjects) return false
+    nextProjects = now + 5000
+    const current = stamp()
+    if (current === seen) return false
+    seen = current
+    try { config.projects = loadProjects(config.projectsFile); return true }
+    catch (e) { console.error(`projects.json not reloaded: ${e.message}`); return false }
+  }
   return config
 }
 
