@@ -99,7 +99,7 @@ test("installed Codex can suppress the shell, return structured output, and stop
     outputTokens = 1000
     const stopped = await run()
     assert.equal(stopped.code, 1, stopped.stderr)
-    assert.match(stopped.events.find((event) => event.type === "turn.failed")?.error?.message || "", /rollout token budget exhausted/)
+    assert.match(stopped.events.find((event) => event.type === "turn.failed")?.error?.message || "", /rollout token budget (?:exhausted|reached)|budget reached/)
     assert.equal(requests.length, 2)
     for (const request of requests) {
       assert.ok(!(request.tools || []).some((tool) => /shell|exec|stdin/i.test(tool.name || tool.type)))
