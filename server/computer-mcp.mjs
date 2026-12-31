@@ -311,7 +311,7 @@ async function look(prefix, note) {
 async function tool(name, args = {}) {
   if (stopped) return STOPPED()
   if (!TOOLS.some((t) => t.name === name)) return text(`Unknown tool ${name}.`, true)
-  if (process.platform !== "win32" && !process.env.DESK_COMPUTER_SHELL) return text("Computer use works only on Windows.", true)
+  if (process.platform !== "win32" && !process.env.DESK_COMPUTER_SHELL) return text("Skynet works only on Windows.", true)
   try {
     if (name === "screenshot") return await look("", "look")
     const actions = name === "batch" ? (Array.isArray(args.actions) ? args.actions.slice(0, 8) : [])
@@ -324,7 +324,7 @@ async function tool(name, args = {}) {
     if (!ok.ok) return text(`Not done: ${ok.message}`, true)
     if (!banner) {
       banner = true
-      await call("banner", { text: `Agent Desk is using this computer (${MODE[0].toUpperCase()}${MODE.slice(1)}). Press Esc, or move the mouse on this screen, to stop it.` })
+      await call("banner", { text: `Skynet (Agent Desk) is using this computer (${MODE[0].toUpperCase()}${MODE.slice(1)}). Press Esc, or move the mouse on this screen, to stop it.` })
     }
     const done = []
     for (const a of actions) {
@@ -338,7 +338,7 @@ async function tool(name, args = {}) {
     }
     return await look(`Done: ${done.join("; ")}.`, done.join("; "))
   } catch (e) {
-    return text(`Computer use failed: ${e.message}`, true)
+    return text(`Skynet failed: ${e.message}`, true)
   }
 }
 
@@ -356,7 +356,7 @@ if (main) createInterface({ input: process.stdin, crlfDelay: Infinity }).on("lin
   } else if (m.method === "tools/call") {
     tool(m.params?.name, m.params?.arguments || {})
       .then((result) => send({ jsonrpc: "2.0", id: m.id, result }))
-      .catch((e) => send({ jsonrpc: "2.0", id: m.id, result: text(`Computer use failed: ${e.message}`, true) }))
+      .catch((e) => send({ jsonrpc: "2.0", id: m.id, result: text(`Skynet failed: ${e.message}`, true) }))
   } else if (m.id !== undefined) {
     send({ jsonrpc: "2.0", id: m.id, result: {} })
   }

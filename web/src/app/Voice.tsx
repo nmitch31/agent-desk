@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { Ask, Thread } from "@/shared/desk"
 import { answerPermission, flash, stopRequest } from "@/shared/actions"
-import { canSpeak, meaning, speak, stopSpeaking, useListen, useReadAloud } from "./speech"
+import { canSpeak, meaning, speak, speakMore, speakSummary, stopSpeaking, useListen, useReadAloud } from "./speech"
+import { sentSound } from "./sound"
 
 const PAUSE_MS = 1600 // a pause this long ends a spoken message (hands-free)
 
@@ -51,6 +52,7 @@ export function VoiceBar({ t, computer, say, text, setText }: {
     const card = computerCard(cur.t)
     const m = meaning(phrase, !!card)
     const running = cur.t?.items.find((r) => r.status === "running")
+    if (m.kind === "more") { speakMore(); return }
     if (m.kind === "stop") {
       stopSpeaking()
       clearTimeout(timer.current)
@@ -60,12 +62,14 @@ export function VoiceBar({ t, computer, say, text, setText }: {
     }
     if (m.kind === "allow" && card) {
       stopSpeaking()
+      sentSound()
       void answerPermission(card.id, true)
       if (m.rest) { live.current.pending = m.rest; setPending(m.rest); clearTimeout(timer.current); timer.current = setTimeout(sendPending, PAUSE_MS) }
       return
     }
     if (m.kind === "deny" && card) {
       stopSpeaking()
+      sentSound()
       void answerPermission(card.id, false, m.rest)
       return
     }
@@ -99,7 +103,8 @@ export function VoiceBar({ t, computer, say, text, setText }: {
     for (const r of t.items) {
       if (s.done.has(r.id) || r.status === "queued" || r.status === "running") continue
       s.done.add(r.id)
-      if (readAloud && r.result) void fullReply(r.id, r.result).then((full) => speak(full))
+      // The summary only; the rest on "more" (or the reply's Listen link reads it all).
+      if (readAloud && r.result) void fullReply(r.id, r.result).then((full) => speakSummary(r.id, full, listen.on ? "Say more for the details." : "Tap Listen on the reply for the details."))
     }
     if (card && !s.cards.has(card.id)) {
       s.cards.add(card.id)

@@ -10,6 +10,7 @@ import { createInterface } from "node:readline"
 import { blockList, blockedBy, looksLikeCard, parseKeys } from "../server/computer-mcp.mjs"
 import { loadConfig } from "../server/config.mjs"
 import { createDesk } from "../server/index.mjs"
+import { splitSpoken } from "../server/desk.mjs"
 
 const HERE = import.meta.dirname
 
@@ -208,4 +209,21 @@ test("the stop prompt stops only a computer run, with the reason", (t) => {
   assert.equal(store.find(pc.id).stopRequested, true)
   assert.match(store.find(pc.id).stopNote, /You pressed Esc/)
   desk.jobs.clear()
+})
+
+test("read aloud: a reply's spoken version is made once and kept", async (t) => {
+  const { desk, store } = fixture(t)
+  assert.deepEqual(splitSpoken("SUMMARY: Done. Restart it.\nDETAILS: I changed desk.mjs in the server folder."), { summary: "Done. Restart it.", details: "I changed desk.mjs in the server folder." })
+  assert.deepEqual(splitSpoken("SUMMARY: All good.\nDETAILS: none"), { summary: "All good.", details: "" })
+  assert.equal(splitSpoken("no format"), null)
+  const r = store.find(desk.send({ text: "go" }).id)
+  store.update(r.id, { status: "done", result: "I changed `C:/x/desk.mjs` and pushed abc1234." })
+  let calls = 0
+  desk.noTools = async (prompt, input) => { calls++; assert.match(prompt, /Write for the ear/); assert.match(input, /<reply>\n[\s\S]*desk\.mjs/); return "SUMMARY: I changed one file and pushed it.\nDETAILS: The file is desk.mjs." }
+  assert.deepEqual(await desk.spoken({ id: r.id }), { ok: true, summary: "I changed one file and pushed it.", details: "The file is desk.mjs." })
+  await desk.spoken({ id: r.id })
+  assert.equal(calls, 1)
+  assert.equal(desk.shown(store.find(r.id)).spoken, undefined) // not sent with every poll
+  const running = store.find(desk.send({ text: "again" }).id)
+  assert.equal((await desk.spoken({ id: running.id })).ok, false)
 })

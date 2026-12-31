@@ -31,6 +31,27 @@ export function pop() {
   osc.stop(t + 0.16)
 }
 
+// Sent (the user, 2026-12-31: so you know a message went out when another app fills the screen): two quick rising
+// notes, unlike the falling pop of a finished reply. Muted by the same speaker button.
+export function sentSound() {
+  if (!loadOn()) return
+  unlock()
+  if (!ctx || ctx.state !== "running") return
+  const t = ctx.currentTime
+  for (const [i, f] of [660, 990].entries()) {
+    const osc = ctx.createOscillator(), gain = ctx.createGain()
+    const at = t + i * 0.085
+    osc.type = "triangle"
+    osc.frequency.setValueAtTime(f, at)
+    gain.gain.setValueAtTime(0.0001, at)
+    gain.gain.exponentialRampToValueAtTime(0.28, at + 0.01)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.11)
+    osc.connect(gain).connect(ctx.destination)
+    osc.start(at)
+    osc.stop(at + 0.13)
+  }
+}
+
 function loadOn(): boolean {
   try { return localStorage.getItem(KEY) !== "off" } catch { return true }
 }

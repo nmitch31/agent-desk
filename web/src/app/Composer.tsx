@@ -168,7 +168,7 @@ export function Composer({ newImprove, setNewImprove, t, state, text, setText, m
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <label htmlFor="desk-text" className={steer ? "font-medium text-sky-700 dark:text-sky-300" : "text-muted-foreground"}>
-          {steer ? "Add to the working reply: it reads this after its current step" : t ? "Follow up in this conversation" : newComputer ? "New computer use conversation" : "New conversation"}
+          {steer ? "Add to the working reply: it reads this after its current step" : t ? "Follow up in this conversation" : newComputer ? "New Skynet conversation (computer use)" : "New conversation"}
         </label>
         {t?.project && <span className="rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-violet-800 dark:text-violet-200">{projectName(state.projects, t.project) || t.project}</span>}
         {modelNote && <span className="text-amber-700 dark:text-amber-400">{modelNote}</span>}

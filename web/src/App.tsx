@@ -13,7 +13,7 @@ import { Conversation } from "./app/Conversation"
 import { IDEAS } from "./app/lib"
 import { FoldedStrip, StripCount } from "./app/panels"
 import { useSeen } from "./app/seen"
-import { useFinishPop } from "./app/sound"
+import { sentSound, useFinishPop } from "./app/sound"
 import { useSystemDark } from "./app/theme"
 import { Calendar } from "./app/Calendar"
 import { ThreadList } from "./app/ThreadList"
@@ -243,6 +243,7 @@ export default function App() {
       for (const p of pics) URL.revokeObjectURL(p.url)
       setPics([])
       if (res.thread) { if (!t) { setModelPick(null); setNewImprove(false); setNewComputer("") } setCurrent(res.thread); setPane("convo"); history.replaceState(null, "", `${location.pathname}#${res.thread}`) }
+      sentSound()
       showFlash("Sent. It starts within a second.")
       return true
     } finally { setSending(false) }

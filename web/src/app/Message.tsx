@@ -10,7 +10,7 @@ import { queuedWhy, shortTool, stepText } from "./lib"
 import { AskCards } from "./Ask"
 import { Transcript } from "./Transcript"
 import { AuthorMark, Markdown, StatusBadge } from "./parts"
-import { canSpeak, speak } from "./speech"
+import { canSpeak, speakAll } from "./speech"
 import Alert25 from "./ui/alert-25"
 import Button9 from "./ui/button-9"
 import Collapsible1 from "./ui/collapsible-1"
@@ -105,9 +105,9 @@ function Reply({ t, r, d, now, timeoutSeconds, slots, latest, wait, codex, bar }
         <div className={cn(clamp && "max-h-80 overflow-hidden")}><Markdown text={result} /></div>
         {partial && <p className="mt-1 text-xs text-muted-foreground italic">Loading the rest of this reply...</p>}
         {canSpeak() && (
-          <button type="button" onClick={() => speak(result)} title="Read this reply aloud (click again to start over)"
+          <button type="button" onClick={() => void speakAll(r.id, result)} title="Hear this reply: a short summary, then every detail, written for listening (file paths and code are left out)"
             className="relative mt-1 mr-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            <Volume2 className="size-3.5" /> Read aloud
+            <Volume2 className="size-3.5" /> Listen
           </button>
         )}
         {clamp && <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-linear-to-t from-card to-transparent" />}

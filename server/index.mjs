@@ -145,6 +145,7 @@ export function createDesk(config = loadConfig(), { confirm } = {}) {
     "/api/style": (b) => desk.setStyle({ style: String(b.style || ""), thread: String(b.thread || "") }),
     "/api/computer/mode": (b) => desk.setComputerMode({ thread: String(b.thread || ""), mode: b.mode === undefined ? undefined : String(b.mode), screen: b.screen }),
     "/api/computer/block": (b) => desk.setComputerBlock({ list: b.list }),
+    "/api/spoken": (b) => desk.spoken({ id: String(b.id || "") }),
     "/api/computer/typing": (b) => desk.computerTyping({ thread: String(b.thread || "") }),
     "/api/computer/screens": () => desk.computerScreens(),
     "/api/computer/clear": (b) => desk.computerClear({ thread: String(b.thread || "") }),

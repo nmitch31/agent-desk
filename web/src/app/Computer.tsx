@@ -34,7 +34,7 @@ function NeverTouch({ list }: { list: string[] }) {
   return (
     <span className="relative">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
-        title="Windows that computer use never clicks or types into">
+        title="Windows Skynet never clicks or types into">
         <Ban className="size-3.5" /> Never touch{list.length ? ` (${list.length})` : ""}
       </button>
       {open && (
@@ -67,10 +67,10 @@ export function ComputerModes({ mode, pick, off }: { mode: ComputerMode | ""; pi
     </button>
   )
   return (
-    <div role="radiogroup" aria-label="Computer use" className="inline-flex items-center gap-0.5 rounded-full border bg-muted/60 p-0.5">
-      <span className="ml-1.5 mr-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground"><MonitorPlay aria-hidden="true" className="size-3.5" />{off && "Computer use"}</span>
-      {off && opt("", "Off", "A normal conversation: no screen control")}
-      {COMPUTER_MODES.map((m) => opt(m.mode, m.label, `Computer use, ${m.label}: ${m.about}. Careful mode only; press Esc or move the mouse to stop it.`))}
+    <div role="radiogroup" aria-label="Skynet (computer use)" className="inline-flex items-center gap-0.5 rounded-full border bg-muted/60 p-0.5">
+      <span className="ml-1.5 mr-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground"><MonitorPlay aria-hidden="true" className="size-3.5" />{off && "Skynet"}</span>
+      {off && opt("", "Off", "A normal conversation: Skynet off")}
+      {COMPUTER_MODES.map((m) => opt(m.mode, m.label, `Skynet (computer use), ${m.label}: ${m.about}. Careful mode only; press Esc or move the mouse to stop it.`))}
     </div>
   )
 }
@@ -127,7 +127,7 @@ export function ComputerPanel({ t, block }: { t: Thread; block: string[] }) {
       {working && (
         <div role="status" className="flex flex-wrap items-center gap-2 bg-rose-600 px-4 py-2 text-sm font-medium text-white">
           <span className="relative flex size-2.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-white/70" /><span className="relative inline-flex size-2.5 rounded-full bg-white" /></span>
-          Claude can use your computer now. Press Esc, or move the mouse on {screens.length > 1 && info?.screen ? `screen ${info.screen + 1}` : "the main screen"}, to stop it.
+          Skynet is using your computer. Press Esc, or move the mouse on {screens.length > 1 && info?.screen ? `screen ${info.screen + 1}` : "the main screen"}, to stop it.
           <Button type="button" size="sm" variant="secondary" disabled={!!working.stopRequested}
             onClick={() => void stopRequest(working.id)} className="ml-auto gap-1.5 rounded-full font-semibold">
             <Square className="size-3.5 fill-current" /> {working.stopRequested ? "Stopping..." : "Stop"}
@@ -135,11 +135,11 @@ export function ComputerPanel({ t, block }: { t: Thread; block: string[] }) {
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2 px-4 py-2 text-xs">
-        <span className="font-medium">Computer use</span>
+        <span className="font-medium">Skynet</span>
         <ComputerModes mode={mode} pick={(m) => { if (m && m !== mode) void saveComputerMode(t.id, m) }} />
         {screens.length > 1 && (
           <select aria-label="Screen it works on" value={info?.screen ?? 0} className="rounded-full border bg-muted/60 px-2 py-1 text-xs"
-            title="The screen computer use looks at and works on. Moving the mouse on another screen never stops it."
+            title="The screen Skynet looks at and works on. Moving the mouse on another screen never stops it."
             onChange={(e) => { void saveComputerScreen(t.id, Number(e.target.value)).then(() => setTick((n) => n + 1)) }}>
             {screens.map((s) => <option key={s.index} value={s.index}>Screen {s.index + 1} ({place(s, screens.find((x) => x.primary))}, {s.width}x{s.height})</option>)}
           </select>
